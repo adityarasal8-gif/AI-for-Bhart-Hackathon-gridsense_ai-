@@ -12,7 +12,4 @@ export default defineConfig({
     chunkSizeWarningLimit: 5000,
     minify: 'esbuild',
   },
-  define: {
-    'import.meta.env.VITE_API_URL': JSON.stringify(process.env.VITE_API_URL || '/api'),
-  },
 })

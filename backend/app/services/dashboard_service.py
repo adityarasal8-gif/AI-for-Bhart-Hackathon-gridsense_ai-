@@ -1,17 +1,16 @@
 from typing import List, Dict
 from datetime import datetime
 from app.services.demand_predictor import DemandPredictor
-from app.services.optimization_engine import OptimizationEngine
 from app.services.simulation_engine import SimulationEngine
 from app.services.alert_system import AlertSystem
 from app.services.location_recommender import LocationRecommender
+from app.services.optimization_bridge import compare_zone
 from app.database import SessionLocal
 from app.models import Zone
 
 class DashboardService:
     def __init__(self):
         self.predictor = DemandPredictor()
-        self.optimizer = OptimizationEngine()
         self.simulator = SimulationEngine()
         self.alert_system = AlertSystem()
         self.recommender = LocationRecommender()
@@ -33,6 +32,7 @@ class DashboardService:
             zones = db.query(Zone).all()
             zone_ids = [z.id for z in zones]
         finally:
+            db.expunge_all()
             db.close()
 
         # Calculate total demand and realtime snapshot
@@ -56,7 +56,7 @@ class DashboardService:
 
         for zone_id in zone_ids:
             try:
-                impact = self.optimizer.compare_optimization(zone_id)
+                impact = await compare_zone(zone_id)
                 total_reduction += impact.get('reduction_percent', 0)
                 valid_zones += 1
             except Exception as e:

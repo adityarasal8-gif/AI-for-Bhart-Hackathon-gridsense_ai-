@@ -1,11 +1,11 @@
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from app.routes import auth, demand, optimize, locations, simulate, realtime, forecast, impact, alerts, roi, dashboard, stations, demo, advanced, system, ev_system
-from app.database import engine, Base
+from app.routes import auth, demand, optimize, compare, locations, simulate, realtime, forecast, impact, alerts, roi, dashboard, stations, demo, advanced, system, ev_system
+from app.database import engine, Base, ensure_charging_station_schema
 from app.services.explainability_engine import ExplainabilityEngine
-from app.services.simulation_engine import SimulationEngine
-from app.routes.stations import simulate_stations
+from app.services.ev_stations import station_fetcher
+from app.services.station_inventory import refresh_osm_station_inventory
 from starlette.responses import Response
 import logging
 import time
@@ -18,6 +18,7 @@ logger = logging.getLogger(__name__)
 
 # Create tables
 Base.metadata.create_all(bind=engine)
+ensure_charging_station_schema()
 
 app = FastAPI(
     title="EV Charging Optimization API",
@@ -36,9 +37,6 @@ app.add_middleware(
 
 # Explainability engine
 explainability = ExplainabilityEngine()
-
-# Background simulator instance (updates shared cache)
-bg_simulator = SimulationEngine()
 
 
 # Middleware for logging, response standardization and explainability
@@ -121,15 +119,18 @@ async def add_explainability_and_logging(request: Request, call_next):
         )
 
 
-# Start background simulation on app startup
+# Start background tasks on app startup (now live-data only, no synthetic generation)
 @app.on_event("startup")
 async def start_background_tasks():
+    # Synthetic data generation has been removed - system now operates on live data only
     try:
-        asyncio.create_task(bg_simulator.simulate_realtime_demand())
-        asyncio.create_task(simulate_stations())
-        logger.info("Started background realtime demand simulation")
-    except Exception as e:
-        logger.error(f"Failed to start background tasks: {e}")
+        station_fetcher.refresh_cache_async()
+        logger.info("Triggered background fetch for real EV stations")
+        inserted = await refresh_osm_station_inventory(force=True)
+        logger.info(f"Materialized {inserted} OSM charging stations into the database")
+    except Exception as exc:
+        logger.warning(f"EV station warmup skipped: {exc}")
+    logger.info("App startup complete - operating in live-data only mode")
 
 # Standard response wrapper
 def create_standard_response(success: bool, data=None, message=None, explanation=None):
@@ -157,6 +158,7 @@ app.include_router(auth.router, prefix="/auth", tags=["Authentication"])
 app.include_router(demand.router, prefix="/demand", tags=["Demand Prediction"])
 app.include_router(forecast.router, prefix="/forecast", tags=["Demand Forecasting"])
 app.include_router(optimize.router, prefix="/optimize", tags=["Optimization"])
+app.include_router(compare.router, prefix="/compare", tags=["Optimization Comparison"])
 app.include_router(impact.router, prefix="/impact", tags=["Optimization Impact"])
 app.include_router(locations.router, prefix="/locations", tags=["Location Recommendations"])
 app.include_router(roi.router, prefix="/locations/roi", tags=["ROI Analysis"])

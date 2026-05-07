@@ -14,6 +14,8 @@ export default function AssistantPanel({ }: { nearbyStations?: any[]; selectedZo
   const stations = systemState.stations || [];
   const totalDemand = systemState.total_demand || 0;
   const peakLoad = systemState.peak_load || 0;
+  const predictionSummary = systemState.predictions?.summary;
+  const planningRecommendations = systemState.planning_recommendations || [];
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -36,10 +38,13 @@ export default function AssistantPanel({ }: { nearbyStations?: any[]; selectedZo
       
       // Best station query
       if (lowerInput.includes('best') || lowerInput.includes('closest') || lowerInput.includes('fastest')) {
-        const sorted = [...stations].sort((a, b) => a.distance - b.distance);
+        const sorted = [...stations].sort((a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity));
         const best = sorted.find(s => s.status === 'GREEN') || sorted[0];
         if (best) {
-          response = `Best option is **${best.name}**. It's ${best.distance?.toFixed(1)}km away with ${best.wait_time > 0 ? `${best.wait_time}m wait` : 'no wait time'}. Current load: ${Math.round(best.load)}/${best.capacity}.`;
+          const loadText = typeof best.load === 'number' && typeof best.capacity === 'number'
+            ? `${Math.round(best.load)}/${best.capacity}`
+            : 'live load data unavailable';
+          response = `Best option is **${best.name}**. It's ${best.distance?.toFixed(1)}km away with ${typeof best.wait_time === 'number' && best.wait_time > 0 ? `${best.wait_time}m wait` : 'no wait time'}. Current load: ${loadText}.`;
         }
       }
       // Station status query
@@ -51,20 +56,27 @@ export default function AssistantPanel({ }: { nearbyStations?: any[]; selectedZo
       }
       // Peak time query
       else if (lowerInput.includes('peak') || lowerInput.includes('when')) {
-        response = `Peak demand expected between 7-9 PM. Recommendations suggest charging before 5 PM or after 10 PM to avoid peak rates and ensure availability.`;
+        if (predictionSummary?.peak_hour !== null && predictionSummary?.peak_hour !== undefined) {
+          const peakLabel = `${predictionSummary.peak_hour}:00`;
+          const peakValue = predictionSummary.peak_value ? `${predictionSummary.peak_value.toFixed(0)} kW` : 'unknown load';
+          response = `Peak demand expected around ${peakLabel} (${peakValue}). Consider charging outside that window for smoother availability.`;
+        } else {
+          response = `Peak timing is still stabilizing from live data. Check back in a few minutes for the latest forecast.`;
+        }
       }
       // Demand/load query
       else if (lowerInput.includes('demand') || lowerInput.includes('load')) {
-        response = `Current total grid demand: ${totalDemand.toFixed(0)} kW. Peak load: ${peakLoad.toFixed(0)} kW. Optimization can reduce peak by ~18%.`;
+        const avgNext6h = predictionSummary?.next_6h_avg ? `${predictionSummary.next_6h_avg.toFixed(0)} kW` : 'N/A';
+        response = `Current total grid demand: ${totalDemand.toFixed(0)} kW. Peak load: ${peakLoad.toFixed(0)} kW. Next 6h average forecast: ${avgNext6h}.`;
       }
       // Recommendation query
       else if (lowerInput.includes('recommend') || lowerInput.includes('suggest')) {
-        const recommendations = [
-          "Charge between 11 PM - 5 AM for lowest rates",
-          "Avoid charging at 7-9 PM when demand peaks",
-          "Check Indiranagar or Koramangala for best availability"
-        ];
-        response = `Here are some recommendations:\n\n${recommendations.join('\n')}`;
+        if (planningRecommendations.length > 0) {
+          const top = planningRecommendations.slice(0, 3).map((rec) => `${rec.zone_name} (score ${rec.score.toFixed(1)})`);
+          response = `Top planning hotspots: ${top.join(', ')}. These zones show the strongest demand signals for new capacity.`;
+        } else {
+          response = `Planning recommendations are still loading. Try again once the live state refreshes.`;
+        }
       }
       // Help query
       else if (lowerInput.includes('help') || lowerInput.includes('what')) {

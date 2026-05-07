@@ -31,6 +31,7 @@ class AlertSystem:
                 alerts.extend(capacity_alerts)
 
         finally:
+            db.expunge_all()
             db.close()
 
         return alerts
@@ -84,6 +85,7 @@ class AlertSystem:
                     })
 
         finally:
+            db.expunge_all()
             db.close()
 
         return alerts

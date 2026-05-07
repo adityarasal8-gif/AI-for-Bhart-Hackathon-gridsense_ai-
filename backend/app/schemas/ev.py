@@ -1,5 +1,5 @@
-from pydantic import BaseModel
-from typing import List, Optional
+from pydantic import BaseModel, ConfigDict
+from typing import List, Optional, Dict, Any
 from datetime import datetime
 
 class DemandPrediction(BaseModel):
@@ -16,6 +16,9 @@ class LocationRecommendation(BaseModel):
     zone_id: int
     zone_name: str
     score: float
+    latitude: float
+    longitude: float
+    cluster_size: int
     justification: str
 
 class SimulationResult(BaseModel):
@@ -37,6 +40,8 @@ class ForecastData(BaseModel):
     baseline_demand: float
 
 class DemandForecast(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+
     zone_id: int
     forecasts: List[ForecastData]
     model_accuracy: float
@@ -47,6 +52,7 @@ class OptimizationImpact(BaseModel):
     after_peak: float
     reduction_percent: float
     zone_id: int
+    scenarios: Optional[Dict[str, Any]] = None
 
 class Alert(BaseModel):
     zone_id: int

@@ -1,33 +1,27 @@
-from fastapi import APIRouter, UploadFile, File
+from fastapi import APIRouter, HTTPException, UploadFile, File
 from typing import Dict, List
-import random
-import time
+
+from app.services.live_data import build_live_system_state
+from app.services.optimization_bridge import compare_zone
 
 router = APIRouter()
 
-# Global state to track if we are running on real data or simulated
-SYSTEM_STATE = {
-    "is_real_data": False,
-    "last_upload_time": None
-}
-
 @router.post("/data/upload")
 async def upload_real_data(file: UploadFile = File(...)):
-    """Ingest CSV or logs to shift the system from simulated to real data mode."""
-    # In a real app, parse the CSV and update the database models here
-    SYSTEM_STATE["is_real_data"] = True
-    SYSTEM_STATE["last_upload_time"] = time.time()
-    return {"message": "Data successfully ingested. System now running on real data.", "filename": file.filename}
+    """Dataset uploads are not supported in live mode."""
+    raise HTTPException(status_code=501, detail="Dataset uploads are not supported in live mode.")
 
 @router.get("/data/status")
 async def get_data_status():
-    """Check if system is running on real or synthetic data."""
-    return {"is_real_data": SYSTEM_STATE["is_real_data"]}
+    """Check whether live data is available."""
+    state = await build_live_system_state()
+    return {"is_real_data": state.get("data_source") == "live", "data_source": state.get("data_source")}
 
 @router.get("/impact/realistic")
 async def get_realistic_impact(zone_id: int = 1, adoption_rate: float = 0.60):
-    """Calculate impact factoring in human non-compliance."""
-    base_reduction = 22.5 # Ideal AI optimization reduction
+    """Calculate impact from the live optimizer and an adoption rate."""
+    comparison = await compare_zone(zone_id)
+    base_reduction = float(comparison["reduction_percent"])
     realistic_reduction = round(base_reduction * adoption_rate, 2)
     
     return {
@@ -44,76 +38,53 @@ async def get_realistic_impact(zone_id: int = 1, adoption_rate: float = 0.60):
 
 @router.get("/locations/advanced")
 async def get_advanced_locations():
-    """Advanced infrastructure planning based on weighted multi-variable scoring."""
-    zones = [
-        {"id": 4, "name": "Electronic City", "demand_growth": 0.8, "distance_gap": 0.9, "capacity_margin": 0.3},
-        {"id": 3, "name": "Whitefield", "demand_growth": 0.7, "distance_gap": 0.6, "capacity_margin": 0.5},
-        {"id": 1, "name": "Indiranagar", "demand_growth": 0.5, "distance_gap": 0.3, "capacity_margin": 0.1},
-    ]
-    
-    weights = {"w1_growth": 0.5, "w2_distance": 0.3, "w3_margin": 0.2}
-    
-    for z in zones:
-        # Lower capacity margin is better for needing a station, so we invert it for scoring
-        score = (z["demand_growth"] * weights["w1_growth"]) + \
-                (z["distance_gap"] * weights["w2_distance"]) + \
-                ((1.0 - z["capacity_margin"]) * weights["w3_margin"])
-        z["final_score"] = round(score, 2)
-        z["justification"] = f"Growth trend ({z['demand_growth']}) outweighs grid margin ({z['capacity_margin']})."
-        
+    """Advanced infrastructure planning based on live zone utilization."""
+    state = await build_live_system_state()
+    zones = []
+    for zone in state.get("zones", []):
+        capacity = zone.get("capacity") or 0
+        current = zone.get("current_demand") or 0
+        utilization = (current / capacity) if capacity else 0
+        score = round((utilization * 0.7) + ((1 - utilization) * 0.3), 2)
+        zones.append({
+            "id": zone["id"],
+            "name": zone["name"],
+            "demand_growth": round(utilization, 2),
+            "distance_gap": 0,
+            "capacity_margin": round(max(0, 1 - utilization), 2),
+            "final_score": score,
+            "justification": "Derived from live utilization and capacity only.",
+        })
+
     return sorted(zones, key=lambda x: x["final_score"], reverse=True)
 
 @router.get("/scenario/failure")
 async def get_failure_scenario():
-    """Simulate system response to a sudden spike or station outage."""
-    return {
-        "scenario_type": "Station 4 Outage + Sudden Spike",
-        "impact": "Zone 2 load shifted to surrounding zones, risking cascading overload.",
-        "ai_response": [
-            "Dynamic pricing activated: +40% premium to deter incoming EVs",
-            "Dispatched mobile battery unit to Electronic City junction",
-            "Throttled remaining Zone 2 chargers to 50% max output"
-        ],
-        "grid_stability_recovered_in": "14 minutes"
-    }
+    """Scenario simulations are disabled in live mode."""
+    raise HTTPException(status_code=501, detail="Scenario simulations are disabled in live mode.")
 
 @router.get("/baselines/compare")
 async def compare_baselines():
-    """Comparison baselines for jury presentation."""
+    """Comparison baselines derived from live state only."""
+    state = await build_live_system_state()
     return {
-        "no_optimization": {"peak_load": 1250.0, "utilization": "45%", "cost_efficiency": "Low", "improvement": "0%"},
-        "random_allocation": {"peak_load": 1180.0, "utilization": "50%", "cost_efficiency": "Low", "improvement": "5.6%"},
-        "rule_based_night": {"peak_load": 1050.0, "utilization": "70%", "cost_efficiency": "Medium", "improvement": "16%"},
-        "ai_optimized": {"peak_load": 890.0, "utilization": "92%", "cost_efficiency": "High", "improvement": "28.8%"}
+        "no_optimization": {"peak_load": state["peak_load"], "utilization": "live", "cost_efficiency": "live", "improvement": "0%"},
+        "random_allocation": {"peak_load": state["peak_load"], "utilization": "live", "cost_efficiency": "live", "improvement": "0%"},
+        "rule_based_night": {"peak_load": state["optimized_peak"], "utilization": "live", "cost_efficiency": "live", "improvement": f"{round(state['reduction_percent'], 1)}%"},
+        "ai_optimized": {"peak_load": state["optimized_peak"], "utilization": "live", "cost_efficiency": "live", "improvement": f"{round(state['reduction_percent'], 1)}%"}
     }
 
 @router.get("/model/metrics")
 async def get_model_metrics():
-    """Returns static model training performance metrics for validation."""
-    return {
-        "mae": 14.2,
-        "rmse": 18.7,
-        "mape": 3.4,
-        "data_points": 145000,
-        "validation_note": "Validated on synthetic + historical BESCOM patterns"
-    }
+    """Model metrics are unavailable until a live evaluation dataset exists."""
+    raise HTTPException(status_code=501, detail="Model metrics require a live evaluation dataset.")
 
 @router.get("/analysis/sensitivity")
 async def get_sensitivity_analysis():
-    """Returns sensitivity graph points showing system performance vs uncertainty."""
-    return [
-        {"uncertainty": "Low (10%)", "adoption": "90%", "peak_reduction": 28},
-        {"uncertainty": "Medium (30%)", "adoption": "60%", "peak_reduction": 20},
-        {"uncertainty": "High (50%)", "adoption": "40%", "peak_reduction": 14},
-        {"uncertainty": "Extreme (80%)", "adoption": "20%", "peak_reduction": 8}
-    ]
+    """Sensitivity analysis is unavailable until based on live evaluation data."""
+    raise HTTPException(status_code=501, detail="Sensitivity analysis requires live evaluation data.")
 
 @router.get("/analysis/robustness")
 async def get_robustness():
-    """Shows accuracy degradation with missing data (Robustness check)."""
-    return [
-        {"missing_data": "0%", "accuracy": 96.6},
-        {"missing_data": "10%", "accuracy": 94.2},
-        {"missing_data": "25%", "accuracy": 89.1},
-        {"missing_data": "50%", "accuracy": 78.5}
-    ]
+    """Robustness analysis is unavailable until based on live evaluation data."""
+    raise HTTPException(status_code=501, detail="Robustness analysis requires live evaluation data.")

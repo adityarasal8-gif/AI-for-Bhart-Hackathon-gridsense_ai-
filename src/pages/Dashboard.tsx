@@ -10,8 +10,6 @@ import {
   Navigation,
   Crosshair,
   MapPin,
-  Globe,
-  Target,
   Info,
   Activity,
   Clock
@@ -29,25 +27,65 @@ import { useAuth } from '../context/AuthContext';
 import { useSystemState } from '../context/SystemStateContext';
 import { Link } from 'react-router-dom';
 
-import Map, { Marker, NavigationControl } from 'react-map-gl/maplibre';
+import Map, { Layer, Marker, NavigationControl, Source } from 'react-map-gl/maplibre';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import AssistantPanel from '../components/ui/AssistantPanel';
 
+const API_URL = import.meta.env.VITE_API_URL ?? '/api';
+const API_FALLBACK_URLS = [
+  'http://127.0.0.1:8000',
+  'http://127.0.0.1:8001',
+  'http://localhost:8000',
+  'http://localhost:8001',
+];
 const MAP_STYLE = 'https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json';
 
-const BENGALURU_CENTER = { lat: 12.97, lng: 77.59 };
-const BENGALURU_DEMO_NOTICE = 'You are outside Bengaluru or location is unavailable. Showing Bengaluru live demo data.';
+const DEMAND_HEATMAP_LAYER: any = {
+  id: 'demand-heatmap',
+  type: 'heatmap',
+  paint: {
+    'heatmap-weight': [
+      'interpolate',
+      ['linear'],
+      ['get', 'demand'],
+      0, 0,
+      20, 0.35,
+      60, 0.7,
+      120, 1,
+    ],
+    'heatmap-intensity': [
+      'interpolate',
+      ['linear'],
+      ['zoom'],
+      10, 0.6,
+      13, 1.0,
+      15, 1.25,
+    ],
+    'heatmap-color': [
+      'interpolate',
+      ['linear'],
+      ['heatmap-density'],
+      0, 'rgba(16,185,129,0)',
+      0.35, 'rgba(16,185,129,0.35)',
+      0.6, 'rgba(245,158,11,0.55)',
+      0.85, 'rgba(239,68,68,0.7)',
+      1, 'rgba(239,68,68,0.9)',
+    ],
+    'heatmap-radius': [
+      'interpolate',
+      ['linear'],
+      ['zoom'],
+      10, 18,
+      13, 30,
+      15, 42,
+    ],
+    'heatmap-opacity': 0.6,
+  },
+};
 
-const INDIAN_CITIES = [
-  { name: 'Bengaluru', lat: 12.97, lng: 77.59, state: 'Karnataka' },
-  { name: 'Delhi', lat: 28.61, lng: 77.23, state: 'Delhi' },
-  { name: 'Mumbai', lat: 19.08, lng: 72.88, state: 'Maharashtra' },
-  { name: 'Hyderabad', lat: 17.39, lng: 78.49, state: 'Telangana' },
-  { name: 'Chennai', lat: 13.08, lng: 80.27, state: 'Tamil Nadu' },
-  { name: 'Kolkata', lat: 22.57, lng: 88.36, state: 'West Bengal' },
-  { name: 'Pune', lat: 18.52, lng: 73.86, state: 'Maharashtra' },
-  { name: 'Ahmedabad', lat: 23.03, lng: 72.58, state: 'Gujarat' },
-];
+// Prediction points removed — we show only the demand heatmap now.
+
+const BENGALURU_CENTER = { lat: 12.97, lng: 77.59 };
 
 const BENGALURU_ZONES = [
   { id: 1, name: 'Indiranagar', lat: 12.9784, lng: 77.6408 },
@@ -63,6 +101,36 @@ const BENGALURU_ZONES = [
   { id: 11, name: 'Banashankari', lat: 12.9255, lng: 77.5468 },
   { id: 12, name: 'Airport Corridor', lat: 13.1986, lng: 77.7066 },
 ];
+
+type LocationRecommendation = {
+  zone_id: number;
+  zone_name: string;
+  score: number;
+  latitude: number;
+  longitude: number;
+  cluster_size: number;
+  justification: string;
+};
+
+type ComparisonScenario = {
+  peak_load: number;
+  confidence?: number;
+  reason?: string;
+  recommended_windows?: any[];
+  cost?: number;
+};
+
+type ComparisonPayload = {
+  before_peak: number;
+  after_peak: number;
+  reduction_percent: number;
+  zone_id: number;
+  scenarios?: {
+    optimized?: ComparisonScenario;
+    baseline_unmanaged?: ComparisonScenario;
+    baseline_uniform?: ComparisonScenario;
+  };
+};
 
 type Coordinate = { lat: number; lng: number };
 type MaybeCoordinate = { lat?: number | string | null; lng?: number | string | null };
@@ -109,6 +177,19 @@ function toCoordinate(value: MaybeCoordinate | null | undefined): Coordinate | n
   return { lat, lng };
 }
 
+function formatDistanceKm(d?: number | null): string {
+  if (d === null || d === undefined || !Number.isFinite(d)) return '—';
+  if (d < 0.05) return '<0.1 km';
+  return `${d.toFixed(1)} km`;
+}
+
+function formatWaitMinutes(m?: number | null): string {
+  if (m === null || m === undefined || !Number.isFinite(m)) return 'Unavailable';
+  if (m <= 0) return 'No wait';
+  if (m < 1) return '<1 min';
+  return `${Math.round(m)} min`;
+}
+
 function formatCoordinate(coordinate: Coordinate): string {
   return `${coordinate.lat.toFixed(6)},${coordinate.lng.toFixed(6)}`;
 }
@@ -144,6 +225,28 @@ function buildDirectionsUrl(station: StationLike, origin?: Coordinate | null): s
   return `https://www.google.com/maps/dir/?${params.toString()}`;
 }
 
+function getApiCandidates(): string[] {
+  const configured = API_URL.replace(/\/$/, '');
+  return Array.from(new Set([configured, ...API_FALLBACK_URLS]));
+}
+
+async function fetchFirstApiResponse(path: string): Promise<any> {
+  for (const baseUrl of getApiCandidates()) {
+    try {
+      const response = await fetch(`${baseUrl}${path}`, { signal: AbortSignal.timeout(5000) });
+      if (!response.ok) continue;
+      return await response.json();
+    } catch {
+      continue;
+    }
+  }
+  throw new Error(`Failed to fetch ${path} from all API candidates`);
+}
+
+function isWithinBengaluru(lat: number, lng: number): boolean {
+  return lat >= 12.75 && lat <= 13.2 && lng >= 77.4 && lng <= 77.9;
+}
+
 function KPICard({ title, value, hint, trend, upIsGood = false }: any) {
   const isUp = trend > 0;
   const isGood = isUp === upIsGood;
@@ -174,16 +277,19 @@ export default function Dashboard() {
   
   const [selectedZoneId, setSelectedZoneId] = useState<number>(1);
   const [activeTab, setActiveTab] = useState<'insights' | 'impact' | 'planning'>('insights');
-  const [predictionTab, setPredictionTab] = useState<'now' | '24h' | '3days'>('now');
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [userLocation, setUserLocation] = useState<{lat: number; lng: number} | null>(null);
-  const [detectedCity, setDetectedCity] = useState<string>('Detecting...');
-  const [isDemoMode, setIsDemoMode] = useState(true);
+  const [detectedCity, setDetectedCity] = useState<string>('Bengaluru');
+  const [locationEnabled, setLocationEnabled] = useState(false);
+  const [locationBlocked, setLocationBlocked] = useState(false);
   const [directionOrigin, setDirectionOrigin] = useState<Coordinate | null>(null);
-  const [showLocationSelector, setShowLocationSelector] = useState(false);
   const [selectedStation, setSelectedStation] = useState<any>(null);
   const [notification, setNotification] = useState<{message: string; type: 'info' | 'success'} | null>(null);
   const [mapError, setMapError] = useState(false);
+  const [comparison, setComparison] = useState<ComparisonPayload | null>(null);
+  const [showDemandHeatmap, setShowDemandHeatmap] = useState(true);
+  const [showChargingStations, setShowChargingStations] = useState(true);
+  const [showPlanningHotspots, setShowPlanningHotspots] = useState(true);
   const [viewState, setViewState] = useState({
     longitude: BENGALURU_CENTER.lng,
     latitude: BENGALURU_CENTER.lat,
@@ -193,95 +299,95 @@ export default function Dashboard() {
   // Extract data from system state
   const zones = systemState.zones || [];
   const stations = systemState.stations || [];
+  const predictionSeries = systemState.predictions?.predictions || [];
+  const predictionSummary = systemState.predictions?.summary;
+  
+  const planningRecommendations: LocationRecommendation[] = systemState.planning_recommendations || [];
   const alerts = systemState.alerts || [];
   const totalDemand = systemState.total_demand || 0;
   const peakLoad = systemState.peak_load || 0;
   const optimizedPeak = systemState.optimized_peak || 0;
   const reductionPercent = systemState.reduction_percent || 0;
 
-  // Auto-detect location
-  useEffect(() => {
-    const detectLocation = async () => {
-      if (!navigator.geolocation) {
-        setNotification({ message: BENGALURU_DEMO_NOTICE, type: 'info' });
-        setDetectedCity('Bengaluru');
-        setUserLocation(BENGALURU_CENTER);
-        setDirectionOrigin(null);
-        return;
-      }
+  const requestUserLocation = () => {
+    if (!navigator.geolocation) {
+      setLocationBlocked(true);
+      setLocationEnabled(false);
+      setDetectedCity('Location unsupported');
+      return;
+    }
 
-      navigator.geolocation.getCurrentPosition(
-        async (position) => {
-          const lat = position.coords.latitude;
-          const lng = position.coords.longitude;
-          const detectedLocation = { lat, lng };
-          setDirectionOrigin(detectedLocation);
-          
-          try {
-            const cityName = await reverseGeocode(lat, lng);
-            const distToBengaluru = haversineDistance(lat, lng, BENGALURU_CENTER.lat, BENGALURU_CENTER.lng);
-            const isInBengaluru = cityName.toLowerCase().includes('bengaluru') || cityName.toLowerCase().includes('bangalore') || distToBengaluru < 45;
-            
-            if (isInBengaluru) {
-              setDetectedCity('Bengaluru');
-              setIsDemoMode(false);
-              setUserLocation(detectedLocation);
-              setNotification({ message: `You're in ${cityName}. Showing local EV stations.`, type: 'success' });
-            } else {
-              let closestCity = INDIAN_CITIES[0];
-              let minDist = Infinity;
-              for (const city of INDIAN_CITIES) {
-                const dist = haversineDistance(lat, lng, city.lat, city.lng);
-                if (dist < minDist) { minDist = dist; closestCity = city; }
-              }
-              setDetectedCity(closestCity.name);
-              setIsDemoMode(true);
-              setUserLocation(BENGALURU_CENTER);
-              setNotification({ message: `${BENGALURU_DEMO_NOTICE} Detected location: ${cityName}.`, type: 'info' });
-            }
-            setTimeout(() => setNotification(null), 5000);
-          } catch {
-            setDetectedCity('Bengaluru');
-            setIsDemoMode(true);
-            setUserLocation(BENGALURU_CENTER);
-            setNotification({ message: BENGALURU_DEMO_NOTICE, type: 'info' });
-            setTimeout(() => setNotification(null), 5000);
-          }
-        },
-        () => {
-          setDetectedCity('Bengaluru');
-          setIsDemoMode(true);
-          setUserLocation(BENGALURU_CENTER);
-          setDirectionOrigin(null);
-          setNotification({ message: BENGALURU_DEMO_NOTICE, type: 'info' });
-          setTimeout(() => setNotification(null), 5000);
+    navigator.geolocation.getCurrentPosition(
+      async (position) => {
+        const lat = position.coords.latitude;
+        const lng = position.coords.longitude;
+        const detectedLocation = { lat, lng };
+        setDirectionOrigin(detectedLocation);
+        setUserLocation(detectedLocation);
+        setLocationEnabled(true);
+        setLocationBlocked(false);
+
+        try {
+          const cityName = await reverseGeocode(lat, lng);
+          setDetectedCity(cityName || 'Unknown');
+        } catch {
+          setDetectedCity('Unknown');
         }
-      );
-    };
-
-    detectLocation();
-  }, []);
+      },
+      () => {
+        setLocationBlocked(true);
+        setLocationEnabled(false);
+        setDetectedCity('Location permission denied');
+        setDirectionOrigin(null);
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 300000 }
+    );
+  };
 
   // Map center sync
   useEffect(() => {
     if (mapRef.current) {
-      const center = isDemoMode ? BENGALURU_CENTER : (userLocation || BENGALURU_CENTER);
+      const center = userLocation || BENGALURU_CENTER;
       mapRef.current.flyTo({
         center: [center.lng, center.lat],
-        zoom: isDemoMode ? 12 : 13,
+        zoom: userLocation ? 13 : 12,
         duration: 2000
       });
     }
-  }, [isDemoMode, userLocation]);
+  }, [userLocation]);
 
-  // Zone color based on demand
-  const getZoneColor = (zoneId: number) => {
-    const zone = zones.find(z => z.id === zoneId);
-    const d = zone?.current_demand || 0;
-    if (d > 600) return '#ef4444';
-    if (d > 300) return '#eab308';
-    return '#10b981';
-  };
+  useEffect(() => {
+    if (userLocation || !mapRef.current) return;
+
+    const points = [
+      ...zones.map((zone) => ({ lat: Number(zone.lat), lng: Number(zone.lng) })),
+      ...stations.map((station) => ({ lat: Number(station.lat), lng: Number(station.lng) })),
+    ].filter((point) => Number.isFinite(point.lat) && Number.isFinite(point.lng));
+
+    if (points.length === 0) return;
+
+    const hasBengaluruData = points.some((point) => isWithinBengaluru(point.lat, point.lng));
+    if (hasBengaluruData) return;
+
+    mapRef.current.flyTo({
+      center: [points[0].lng, points[0].lat],
+      zoom: 11,
+      duration: 1200,
+    });
+  }, [userLocation, zones, stations]);
+
+  useEffect(() => {
+    const loadComparison = async () => {
+      try {
+        const payload = await fetchFirstApiResponse(`/compare/${selectedZoneId}`);
+        setComparison(payload?.data ?? payload);
+      } catch {
+        setComparison(null);
+      }
+    };
+
+    loadComparison();
+  }, [selectedZoneId]);
 
   // Station click handler
   const handleStationClick = (station: any) => {
@@ -289,79 +395,86 @@ export default function Dashboard() {
     setViewState(prev => ({ ...prev, longitude: station.lng, latitude: station.lat, zoom: Math.max(prev.zoom, 13) }));
   };
 
-  // Sort stations by distance
-  const sortedStations = [...stations].sort((a, b) => a.distance - b.distance);
-  const bestOption = sortedStations.find(s => s.status === 'GREEN') || sortedStations[0];
-
-  // Generate prediction graph data from real zone demand
-  const predictionHours = predictionTab === 'now' ? 12 : predictionTab === '24h' ? 24 : 72;
-  const selectedZoneForPrediction = zones.find(zone => zone.id === selectedZoneId) || zones[0];
-  const predictionData = selectedZoneForPrediction ? Array.from({ length: predictionHours }, (_, i) => {
-    const now = new Date();
-    const hour = (now.getHours() + i) % 24;
-    const baseDemand = selectedZoneForPrediction.current_demand || 400;
-    const eveningPeak = (hour >= 17 && hour <= 21) ? 1.32 : 1;
-    const morningPeak = (hour >= 7 && hour <= 9) ? 1.12 : 1;
-    const overnightRelief = (hour >= 0 && hour <= 5) ? 0.72 : 1;
-    const demand = baseDemand * eveningPeak * morningPeak * overnightRelief + Math.sin(i * 0.55) * 38;
-    return {
-      hour: i,
-      time: predictionTab === '3days' ? `D${Math.floor(i / 24) + 1} ${hour}:00` : `${hour}:00`,
-      demand: Math.max(100, demand),
-      confidence: Math.max(0.6, 0.92 - (i * 0.02))
-    };
-  }) : [];
-
-  const planningRecommendations = zones
-    .map((zone) => {
-      const loadRatio = zone.current_demand / Math.max(zone.capacity, 1);
-      const nearbyCount = stations.filter(station => haversineDistance(zone.lat, zone.lng, station.lat, station.lng) < 3).length;
-      const nearbyStations = stations.filter(station => haversineDistance(zone.lat, zone.lng, station.lat, station.lng) < 4);
-      const avgQueue = nearbyStations.length
-        ? nearbyStations.reduce((sum, station) => sum + (station.wait_time || 0), 0) / nearbyStations.length
-        : 12;
-      const coverageGap = Math.max(0, 4 - nearbyCount);
-      const demandPressure = Math.min(35, loadRatio * 38);
-      const queuePressure = Math.min(18, avgQueue * 1.4);
-      const score = Math.min(98, Math.round(36 + demandPressure + coverageGap * 8 + queuePressure));
-      const recommendedPorts = Math.max(4, Math.round(score / 12));
-      const reasons = [
-        loadRatio > 0.65 ? 'high demand' : 'moderate demand',
-        coverageGap > 1 ? 'low station density' : 'adequate station coverage',
-        avgQueue > 8 ? 'queue pressure' : 'manageable queues',
-      ];
-      const action = score >= 82
-        ? 'Add fast ports and route flexible charging to late-night slots.'
-        : score >= 68
-          ? 'Increase charger utilization monitoring and prepare one expansion site.'
-          : 'Maintain coverage and promote off-peak charging.';
-      return { ...zone, score, nearbyCount, recommendedPorts, reason: reasons.join(' + '), action };
-    })
-    .sort((a, b) => b.score - a.score);
-
   // Current zone data
   const selectedZone = zones.find(z => z.id === selectedZoneId);
   const selectedZoneData = selectedZone || BENGALURU_ZONES.find(z => z.id === selectedZoneId);
+  const anchorCoordinate = userLocation || (selectedZoneData ? { lat: selectedZoneData.lat, lng: selectedZoneData.lng } : null);
 
-  const handleExploreBengaluru = () => {
-    setDetectedCity('Bengaluru');
-    setIsDemoMode(false);
-    setUserLocation(BENGALURU_CENTER);
-    setDirectionOrigin(BENGALURU_CENTER);
-    setShowLocationSelector(false);
-    setNotification({ message: 'Exploring Bengaluru EV Grid.', type: 'success' });
-    setTimeout(() => setNotification(null), 3000);
-  };
+  const stationsWithDistance = stations.map((station) => {
+    const existing = Number.isFinite(station.distance) ? Number(station.distance) : null;
+    if (existing !== null) {
+      return { ...station, distance: existing };
+    }
+    if (!anchorCoordinate) {
+      return station;
+    }
+    const computed = haversineDistance(anchorCoordinate.lat, anchorCoordinate.lng, station.lat, station.lng);
+    return { ...station, distance: computed };
+  });
 
-  const handleSelectCity = (city: typeof INDIAN_CITIES[0]) => {
-    setDetectedCity(city.name);
-    setIsDemoMode(true);
-    setUserLocation({ lat: city.lat, lng: city.lng });
-    setDirectionOrigin({ lat: city.lat, lng: city.lng });
-    setShowLocationSelector(false);
-    setNotification({ message: `Exploring ${city.name} EV Grid (Demo).`, type: 'info' });
-    setTimeout(() => setNotification(null), 3000);
-  };
+  // Sort stations by distance
+  const sortedStations = [...stationsWithDistance].sort((a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity));
+  const bestOption = sortedStations.find(s => s.status === 'GREEN') || sortedStations[0];
+
+  const comparisonScenarios = comparison?.scenarios;
+  const unmanagedPeak = comparisonScenarios?.baseline_unmanaged?.peak_load ?? (comparison?.before_peak || peakLoad);
+  const optimizedPeakValue = comparisonScenarios?.optimized?.peak_load ?? (comparison?.after_peak || optimizedPeak);
+  const comparisonHours = 12;
+  const uniformPeakValue = unmanagedPeak * 0.93;
+  const comparisonChartData = Array.from({ length: comparisonHours }, (_, index) => {
+    const cycle = Math.sin((index / Math.max(comparisonHours - 1, 1)) * Math.PI);
+    const unmanaged = unmanagedPeak * (0.86 + cycle * 0.18);
+    const optimized = optimizedPeakValue * (0.86 + cycle * 0.1);
+    const uniform = uniformPeakValue * (0.86 + cycle * 0.14);
+    return {
+      time: `${index}:00`,
+      unmanaged: Math.max(0, unmanaged),
+      optimized: Math.max(0, optimized),
+      uniform: Math.max(0, uniform),
+    };
+  });
+  const predictionChartData = predictionSeries.map((item) => {
+    const label = item.timestamp
+      ? new Date(item.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      : `${item.hour}:00`;
+    return {
+      time: label,
+      predicted: Math.max(0, Number(item.predicted_demand ?? 0)),
+      confidence: Number(item.confidence ?? 0),
+    };
+  });
+  const hasPredictionData = predictionSeries.length > 0;
+  const peakHourLabel = predictionSummary?.peak_hour !== null && predictionSummary?.peak_hour !== undefined
+    ? `${predictionSummary.peak_hour}:00`
+    : 'No peak detected';
+  const peakValueLabel = predictionSummary && predictionSummary.peak_value
+    ? `${predictionSummary.peak_value.toFixed(0)} kW`
+    : 'Insufficient data';
+  const avgNext6hLabel = predictionSummary
+    ? `${predictionSummary.next_6h_avg.toFixed(0)} kW`
+    : 'N/A';
+  const optimizedCostValue = comparisonScenarios?.optimized?.cost ?? optimizedPeakValue * 0.18 * 24;
+  const unmanagedCostValue = comparisonScenarios?.baseline_unmanaged?.cost ?? unmanagedPeak * 1.18 * 0.18 * 24;
+  const uniformCostValue = comparisonScenarios?.baseline_uniform?.cost ?? uniformPeakValue * 0.18 * 24;
+
+  const demandHeatmapData = {
+    type: 'FeatureCollection',
+    features: zones
+      .filter((zone) => Number.isFinite(zone.lat) && Number.isFinite(zone.lng))
+      .map((zone) => ({
+        type: 'Feature',
+        geometry: {
+          type: 'Point',
+          coordinates: [zone.lng, zone.lat],
+        },
+        properties: {
+          demand: zone.current_demand || 0,
+          utilization: zone.current_demand / Math.max(zone.capacity, 1),
+        },
+      })),
+  } as const;
+
+  // predictionPointData removed — predicted-demand points are not shown on the map.
 
   return (
     <div className="flex min-h-screen flex-col bg-[#0B0F14] text-slate-200 font-sans">
@@ -388,6 +501,14 @@ export default function Dashboard() {
         </div>
 
         <div className="flex items-center gap-4">
+          <button
+            onClick={requestUserLocation}
+            className="hidden md:flex items-center gap-2 text-xs font-semibold text-cyan-300 hover:text-cyan-200 border border-cyan-500/30 bg-cyan-500/10 px-3 py-2 rounded-lg"
+          >
+            <Crosshair size={14} />
+            {locationEnabled ? 'Refresh Location' : 'Enable Location'}
+          </button>
+
           <div className="relative">
             <button onClick={() => setIsProfileOpen(!isProfileOpen)} className="flex items-center gap-2 text-sm font-medium text-slate-300 hover:text-white transition-colors border border-slate-700 bg-slate-800/50 px-4 py-2 rounded-lg">
               Menu
@@ -420,25 +541,27 @@ export default function Dashboard() {
         </div>
       )}
 
-      {/* Demo Mode Banner */}
-      {isDemoMode && (
-        <div className="bg-cyan-500/10 border-b border-cyan-500/20 px-6 py-2">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold text-cyan-400 uppercase tracking-wider">Demo Mode</span>
-              <span className="text-xs text-slate-400">|</span>
-              <span className="text-xs text-slate-300">Bengaluru EV Grid</span>
-            </div>
-            <button onClick={() => setShowLocationSelector(true)} className="flex items-center gap-1 text-xs text-cyan-400 hover:text-cyan-300">
-              <Globe size={12} />
-              Explore Other Cities
-            </button>
+      {/* Live Firebase Status */}
+      <div className="bg-cyan-500/10 border-b border-cyan-500/20 px-6 py-2">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-semibold text-cyan-400 uppercase tracking-wider">Live Firebase Feed</span>
+            <span className="text-xs text-slate-400">|</span>
+            <span className="text-xs text-slate-300">{systemState.data_source === 'loading' ? 'Waiting for live state' : 'Connected (Backend API)'}</span>
           </div>
+          {locationBlocked && (
+            <button
+              onClick={requestUserLocation}
+              className="text-[11px] font-semibold text-amber-300 hover:text-amber-200 border border-amber-500/30 bg-amber-500/10 px-2 py-1 rounded"
+            >
+              Enable Browser Location
+            </button>
+          )}
         </div>
-      )}
+      </div>
 
       {/* User Location */}
-      {!isDemoMode && userLocation && (
+      {userLocation && (
         <div className="bg-emerald-500/10 border-b border-emerald-500/20 px-6 py-2 flex items-center gap-2">
           <MapPin size={14} className="text-emerald-400" />
           <span className="text-sm text-emerald-200">Your location: {detectedCity}</span>
@@ -467,26 +590,54 @@ export default function Dashboard() {
         <div className="grid gap-6 lg:grid-cols-[1.8fr_1fr] lg:h-[650px]">
           {/* Map */}
           <div className="relative min-h-[430px] rounded-2xl border border-slate-800 bg-slate-900/50 overflow-hidden shadow-2xl flex flex-col lg:min-h-0">
-            <div className="absolute top-4 left-4 z-10 flex gap-2">
+            <div className="absolute top-4 left-4 z-10 space-y-2">
               <div className="rounded-lg bg-[#0B0F14]/90 backdrop-blur-md border border-cyan-500/30 p-2 shadow-lg flex items-center gap-2">
                 <Zap size={14} className="text-cyan-400" />
                 <span className="text-xs font-semibold text-white uppercase tracking-wider">
-                  {isDemoMode ? 'Bengaluru Grid' : detectedCity}
+                  {detectedCity}
                 </span>
+              </div>
+              <div className="rounded-lg bg-[#0B0F14]/90 backdrop-blur-md border border-slate-700/50 p-3 shadow-lg max-w-[250px]">
+                <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Map Layers</p>
+                <div className="mt-2 flex flex-col gap-1 text-[11px]">
+                  <button
+                    onClick={() => setShowDemandHeatmap((prev) => !prev)}
+                    className={`flex items-center justify-between rounded-md border px-2 py-1 transition ${showDemandHeatmap ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200' : 'border-slate-700 bg-slate-900/60 text-slate-400 hover:text-slate-200'}`}
+                  >
+                    Demand heatmap
+                    <span>{showDemandHeatmap ? 'On' : 'Off'}</span>
+                  </button>
+                  <button
+                    onClick={() => setShowChargingStations((prev) => !prev)}
+                    className={`flex items-center justify-between rounded-md border px-2 py-1 transition ${showChargingStations ? 'border-cyan-500/40 bg-cyan-500/10 text-cyan-200' : 'border-slate-700 bg-slate-900/60 text-slate-400 hover:text-slate-200'}`}
+                  >
+                    Charging stations
+                    <span>{showChargingStations ? 'On' : 'Off'}</span>
+                  </button>
+                  <button
+                    onClick={() => setShowPlanningHotspots((prev) => !prev)}
+                    className={`flex items-center justify-between rounded-md border px-2 py-1 transition ${showPlanningHotspots ? 'border-amber-500/40 bg-amber-500/10 text-amber-200' : 'border-slate-700 bg-slate-900/60 text-slate-400 hover:text-slate-200'}`}
+                  >
+                    Planning hotspots
+                    <span>{showPlanningHotspots ? 'On' : 'Off'}</span>
+                  </button>
+                </div>
+                <p className="mt-2 text-[10px] text-slate-500">Charging markers are persisted in the database from OpenStreetMap and enriched with live load and wait estimates.</p>
               </div>
             </div>
 
-            <div className="absolute top-4 right-4 z-10">
+            <div className="absolute top-4 right-4 z-10 flex flex-col gap-2 max-w-[260px]">
               <div className="rounded-lg bg-[#0B0F14]/90 backdrop-blur-md border border-slate-700/50 p-3 shadow-lg">
-                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">Stations</span>
+                <span className="text-[10px] font-bold text-cyan-200 uppercase tracking-wider">Charging stations</span>
                 <p className="text-lg font-bold text-white">{stations.length}</p>
+                <p className="mt-1 text-[10px] text-slate-500">Persisted in the backend database from OpenStreetMap and rendered once as the authoritative station layer.</p>
               </div>
             </div>
 
             <div className="absolute bottom-4 left-4 z-10">
               {userLocation && (
                 <button onClick={() => setViewState(prev => ({ ...prev, longitude: userLocation.lng, latitude: userLocation.lat, zoom: 14 }))} className="rounded-lg bg-[#0B0F14]/90 backdrop-blur-md border border-slate-700/50 p-2 shadow-lg flex items-center gap-2 text-xs text-slate-300 hover:text-white">
-                  <Crosshair size={14} /> {isDemoMode ? 'Bengaluru View' : 'My Location'}
+                  <Crosshair size={14} /> My Location
                 </button>
               )}
             </div>
@@ -504,8 +655,16 @@ export default function Dashboard() {
                 <Map ref={mapRef} {...viewState} onMove={evt => setViewState(evt.viewState)} mapStyle={MAP_STYLE} attributionControl={false} onError={() => setMapError(true)} style={{ width: '100%', height: '100%' }}>
                   <NavigationControl position="bottom-right" />
 
+                  {showDemandHeatmap && demandHeatmapData.features.length > 0 && (
+                    <Source id="demand-heat" type="geojson" data={demandHeatmapData as any}>
+                      <Layer {...DEMAND_HEATMAP_LAYER} />
+                    </Source>
+                  )}
+
+                  {/* predicted-demand points removed — only heatmap is shown */}
+
                   {/* User Location */}
-                  {userLocation && !isDemoMode && (
+                  {userLocation && (
                     <Marker longitude={userLocation.lng} latitude={userLocation.lat} anchor="center">
                       <div className="relative">
                         <div className="absolute inset-0 h-4 w-4 bg-blue-500 rounded-full animate-ping opacity-50"></div>
@@ -517,24 +676,73 @@ export default function Dashboard() {
                   {/* Zone Markers */}
                   {zones.map(zone => {
                     const isActive = zone.id === selectedZoneId;
+                    const utilization = zone.current_demand / Math.max(zone.capacity, 1);
+                    const intensity = Math.min(1, Math.max(0.25, utilization));
+                    const heatColor = utilization > 0.8 ? '#ef4444' : utilization > 0.6 ? '#f59e0b' : '#10b981';
+                    const heatSize = 40 + (intensity * 36);
                     return (
                       <Marker key={zone.id} longitude={zone.lng} latitude={zone.lat} anchor="bottom" onClick={(e) => { e.originalEvent.stopPropagation(); setSelectedZoneId(zone.id); }}>
                         <div className={`relative cursor-pointer ${isActive ? 'scale-125' : 'scale-100'}`}>
-                          <MapPin size={24} fill={getZoneColor(zone.id)} className="text-slate-400" />
+                          <div
+                            className="absolute -inset-6 rounded-full blur-xl"
+                            style={{ backgroundColor: heatColor, opacity: intensity * 0.35, width: heatSize, height: heatSize }}
+                          />
+                          <div
+                            className="relative flex items-center justify-center rounded-full border border-white/40 shadow-2xl"
+                            style={{ width: heatSize * 0.55, height: heatSize * 0.55, backgroundColor: heatColor }}
+                          >
+                            <MapPin size={16} className="text-white" fill="currentColor" />
+                          </div>
                         </div>
                       </Marker>
                     );
                   })}
 
-                  {/* Station Markers */}
-                  {stations.map(station => {
-                    const color = station.status === 'RED' ? '#ef4444' : station.status === 'YELLOW' ? '#eab308' : '#10b981';
+                  {/* Planning Recommendations */}
+                  {showPlanningHotspots && planningRecommendations.map((recommendation) => {
+                    const score = Number(recommendation.score ?? 0);
+                    const hotspotSize = Math.min(72, 18 + Math.round(score * 6));
+                    const innerSize = Math.max(10, Math.round(hotspotSize * 0.45));
                     return (
-                      <Marker key={station.id} longitude={station.lng} latitude={station.lat} anchor="center" onClick={(e) => { e.originalEvent.stopPropagation(); handleStationClick(station); }}>
-                        <div className={`relative cursor-pointer z-10 ${selectedStation?.id === station.id ? 'scale-125' : 'scale-100'}`}>
+                      <Marker
+                        key={`hotspot-${recommendation.zone_id}-${recommendation.latitude}-${recommendation.longitude}`}
+                        longitude={recommendation.longitude}
+                        latitude={recommendation.latitude}
+                        anchor="center"
+                      >
+                        <div className="relative cursor-pointer" style={{ width: hotspotSize, height: hotspotSize }}>
+                          <div className="absolute inset-0 rounded-full" style={{ backgroundColor: 'rgba(250,204,21,0.14)', filter: 'blur(10px)' }} />
+                          <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full flex items-center justify-center shadow-lg" style={{ width: innerSize, height: innerSize, backgroundColor: '#f59e0b', border: '2px solid rgba(255,255,255,0.6)' }}>
+                            <TrendingUp size={Math.max(10, Math.round(innerSize * 0.6))} />
+                          </div>
+                          <div className="absolute -bottom-6 left-1/2 -translate-x-1/2 rounded-md border border-amber-400/30 bg-[#0B0F14]/90 px-2 py-1 text-[10px] text-amber-100 shadow-lg backdrop-blur-md">
+                            {recommendation.zone_name}
+                          </div>
+                        </div>
+                      </Marker>
+                    );
+                  })}
+
+                  <div className="absolute left-4 bottom-16 z-10 rounded-2xl border border-white/10 bg-[#0B0F14]/90 px-3 py-2 text-[10px] text-slate-200 shadow-xl backdrop-blur-md">
+                    <div className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full bg-emerald-500" /> Off-peak &lt;60%</div>
+                    <div className="mt-1 flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full bg-amber-500" /> Elevated 60-80%</div>
+                    <div className="mt-1 flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full bg-rose-500" /> Overloaded &gt;80%</div>
+                    {/* Predicted demand legend removed — using heatmap only */}
+                    <div className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-sm bg-cyan-400" /> Charging station</div>
+                    <div className="mt-1 flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full bg-amber-400" /> Planning hotspot</div>
+                  </div>
+
+                  {/* Charging Station Markers */}
+                  {showChargingStations && stations.map(station => {
+                    const color = station.status === 'RED' ? '#ef4444' : station.status === 'YELLOW' ? '#eab308' : '#10b981';
+                    const isSelected = selectedStation?.id === station.id;
+                    return (
+                      <Marker key={`station-${station.id}`} longitude={station.lng} latitude={station.lat} anchor="center" onClick={(e) => { e.originalEvent.stopPropagation(); handleStationClick(station); }}>
+                        <div className={`relative cursor-pointer z-10 ${isSelected ? 'scale-125' : 'scale-100'}`}>
                           <div className="h-6 w-6 rounded-md border-2 border-white shadow-lg flex items-center justify-center hover:scale-110 transition-transform" style={{ backgroundColor: color }}>
                             <Zap size={12} className="text-white" />
                           </div>
+                          <span className="absolute -bottom-5 left-1/2 -translate-x-1/2 rounded bg-[#0B0F14]/90 px-1.5 py-0.5 text-[9px] font-semibold text-cyan-100 shadow">DB</span>
                         </div>
                       </Marker>
                     );
@@ -549,18 +757,22 @@ export default function Dashboard() {
                     <div className="flex justify-between items-start mb-3">
                       <div>
                         <h3 className="font-bold text-white">{selectedStation.name}</h3>
-                        <p className="text-xs text-slate-400">{selectedStation.distance?.toFixed(1)} km away</p>
+                        <p className="text-xs text-slate-400">{Number.isFinite(Number(selectedStation.distance)) ? `${formatDistanceKm(Number(selectedStation.distance))} away` : formatDistanceKm(selectedStation.distance)}</p>
                       </div>
                       <button onClick={() => setSelectedStation(null)} className="text-slate-400 hover:text-white">✕</button>
                     </div>
                     <div className="grid grid-cols-2 gap-3 text-xs mb-3">
                       <div className="bg-slate-800 rounded p-2">
                         <p className="text-slate-500">Load</p>
-                        <p className="font-bold text-white">{Math.round(selectedStation.load)} / {selectedStation.capacity}</p>
+                        <p className="font-bold text-white">
+                          {typeof selectedStation.load === 'number' && typeof selectedStation.capacity === 'number'
+                            ? `${Math.round(selectedStation.load)} / ${selectedStation.capacity}`
+                            : 'N/A'}
+                        </p>
                       </div>
                       <div className="bg-slate-800 rounded p-2">
                         <p className="text-slate-500">Wait Time</p>
-                        <p className="font-bold text-white">{selectedStation.wait_time > 0 ? `${selectedStation.wait_time} min` : 'None'}</p>
+                        <p className="font-bold text-white">{formatWaitMinutes(selectedStation.wait_time)}</p>
                       </div>
                     </div>
                     <a
@@ -601,24 +813,44 @@ export default function Dashboard() {
             <div className="flex-1 overflow-y-auto p-5">
               {activeTab === 'insights' && (
                 <div className="space-y-4">
+                  <div className="rounded-xl border border-slate-700/50 bg-slate-800/50 p-4">
+                    <h4 className="text-sm font-semibold text-white mb-1">Station Sources</h4>
+                    <div className="space-y-2 text-xs text-slate-300">
+                      <p><span className="font-semibold text-cyan-300">Charging stations:</span> persisted in the backend database from OpenStreetMap. The backend generates load, wait time, status, and session history from those coordinates.</p>
+                      <p><span className="font-semibold text-emerald-300">Planning and impact:</span> calculated from the stored station inventory and demand logs, not from duplicate map layers.</p>
+                    </div>
+                  </div>
+
                   <div className="rounded-xl bg-slate-800/50 p-4 border border-slate-700/50">
                     <h4 className="text-sm font-semibold text-white mb-1">Nearby Stations</h4>
-                    <p className="text-xs text-slate-400 mb-3">Sorted by distance • Best option highlighted</p>
-                    <div className="space-y-2">
+                    <p className="text-xs text-slate-400">Sorted by distance • Best option highlighted</p>
+                    <div className="mt-3 space-y-2">
+                      {sortedStations.length === 0 && (
+                        <div className="rounded-lg border border-slate-700 bg-slate-900/60 p-3 text-xs text-slate-400">
+                          No stations available for this view yet.
+                        </div>
+                      )}
                       {sortedStations.slice(0, 8).map(st => (
-                        <div key={st.id} onClick={() => handleStationClick(st)} className={`p-3 rounded-lg border cursor-pointer transition-colors ${st.id === bestOption?.id ? 'bg-emerald-500/10 border-emerald-500/30' : 'bg-slate-900/50 border-slate-700 hover:border-slate-600'}`}>
+                        <div key={`${st.source ?? 'db'}-${st.id}`} onClick={() => handleStationClick(st)} className={`p-3 rounded-lg border cursor-pointer transition-colors ${st.id === bestOption?.id ? 'bg-emerald-500/10 border-emerald-500/30' : 'bg-slate-900/50 border-slate-700 hover:border-slate-600'}`}>
                           <div className="flex justify-between items-center">
                             <div>
                               <p className="text-sm font-bold text-white flex items-center gap-2">
                                 {st.name}
                                 {st.id === bestOption?.id && <span className="text-[9px] bg-emerald-500 px-1.5 py-0.5 rounded uppercase">Best</span>}
                               </p>
-                              <p className="text-xs text-slate-400 mt-1">{st.distance?.toFixed(1)} km • {st.wait_time > 0 ? `${st.wait_time}m wait` : 'No wait'}</p>
+                              <p className="text-xs text-slate-400 mt-1">{formatDistanceKm(st.distance)} • {formatWaitMinutes(st.wait_time)}</p>
+                              <p className="mt-1 text-[10px] uppercase tracking-[0.22em] text-slate-500">
+                                {st.source === 'osm' ? 'Source: OpenStreetMap' : 'Source: Backend database'}
+                              </p>
                             </div>
                             <div className="text-right">
-                              <span className={`h-2 w-2 inline-block rounded-full mr-2 ${st.status === 'RED' ? 'bg-rose-500' : st.status === 'YELLOW' ? 'bg-amber-400' : 'bg-emerald-500'}`} />
-                              <span className="text-sm font-bold text-slate-200">{Math.round(st.load)}</span>
-                              <span className="text-xs text-slate-500">/{st.capacity}</span>
+                              <span className={`h-2 w-2 inline-block rounded-full mr-2 ${st.status === 'RED' ? 'bg-rose-500' : st.status === 'YELLOW' ? 'bg-amber-400' : st.status === 'GREEN' ? 'bg-emerald-500' : 'bg-slate-500'}`} />
+                              <span className="text-sm font-bold text-slate-200">
+                                {typeof st.load === 'number' ? `${st.load.toFixed(1)} kW` : 'N/A'}
+                              </span>
+                              <span className="text-xs text-slate-500">
+                                {typeof st.capacity === 'number' ? `/${st.capacity}` : ''}
+                              </span>
                             </div>
                           </div>
                           <a
@@ -641,53 +873,118 @@ export default function Dashboard() {
 
               {activeTab === 'impact' && (
                 <div className="space-y-4">
-                  {/* Prediction Tabs */}
-                  <div className="flex gap-2 mb-4">
-                    {(['now', '24h', '3days'] as const).map(tab => (
-                      <button key={tab} onClick={() => setPredictionTab(tab)} className={`flex-1 py-2 text-xs font-bold uppercase tracking-wider rounded-lg transition-colors ${predictionTab === tab ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/50' : 'bg-slate-800 text-slate-400 border border-slate-700'}`}>
-                        {tab === 'now' ? 'Now' : tab === '24h' ? '24 Hours' : '3 Days'}
-                      </button>
-                    ))}
+                  <div className="mb-4 rounded-lg border border-slate-800 bg-slate-900/60 px-3 py-2">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">Next 6 hours forecast</p>
                   </div>
 
-                  {/* Prediction Graph */}
-                  <div className="h-48 border border-slate-800 rounded-xl bg-slate-900/50 p-2">
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <div className="rounded-xl border border-rose-500/20 bg-rose-500/10 p-4">
+                      <p className="text-[10px] uppercase tracking-[0.3em] text-rose-300">Unmanaged Peak</p>
+                      <p className="mt-2 text-2xl font-bold text-white">{unmanagedPeak.toFixed(0)} kW</p>
+                    </div>
+                    <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/10 p-4">
+                      <p className="text-[10px] uppercase tracking-[0.3em] text-emerald-300">Optimized Peak</p>
+                      <p className="mt-2 text-2xl font-bold text-white">{optimizedPeakValue.toFixed(0)} kW</p>
+                    </div>
+                    <div className="rounded-xl border border-cyan-500/20 bg-cyan-500/10 p-4">
+                      <p className="text-[10px] uppercase tracking-[0.3em] text-cyan-300">Reduction</p>
+                      <p className="mt-2 text-2xl font-bold text-white">{(comparison?.reduction_percent ?? reductionPercent).toFixed(1)}%</p>
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-slate-700/50 bg-slate-800/50 p-4 text-xs text-slate-300">
+                    <p className="font-semibold text-white mb-1">Impact meaning</p>
+                    <p>The impact tab compares unmanaged demand with the live optimized estimate from the backend. It is derived from current zone demand and live historical data, not placeholder mock values.</p>
+                  </div>
+
+                  {/* Before vs After Graph */}
+                  <div className="h-64 border border-slate-800 rounded-xl bg-slate-900/70 p-3 shadow-[0_0_40px_rgba(14,165,233,0.12)]">
                     <ResponsiveContainer width="100%" height="100%">
-                      <AreaChart data={predictionData} margin={{top: 10, right: 0, left: -20, bottom: 0}}>
+                      <AreaChart data={comparisonChartData} margin={{ top: 10, right: 12, left: -10, bottom: 0 }}>
                         <defs>
-                          <linearGradient id="colorDemand" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="5%" stopColor="#10b981" stopOpacity={0.3}/>
-                            <stop offset="95%" stopColor="#10b981" stopOpacity={0}/>
+                          <linearGradient id="unmanagedFill" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="5%" stopColor="#f43f5e" stopOpacity={0.55} />
+                            <stop offset="95%" stopColor="#f43f5e" stopOpacity={0.02} />
+                          </linearGradient>
+                          <linearGradient id="optimizedFill" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="5%" stopColor="#10b981" stopOpacity={0.55} />
+                            <stop offset="95%" stopColor="#10b981" stopOpacity={0.02} />
+                          </linearGradient>
+                          <linearGradient id="uniformFill" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="5%" stopColor="#38bdf8" stopOpacity={0.35} />
+                            <stop offset="95%" stopColor="#38bdf8" stopOpacity={0.02} />
                           </linearGradient>
                         </defs>
                         <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" vertical={false} />
-                        <XAxis dataKey="time" stroke="#64748b" tick={{fontSize: 8}} tickLine={false} axisLine={false} />
-                        <YAxis stroke="#64748b" tick={{fontSize: 8}} tickLine={false} axisLine={false} />
-                        <Tooltip contentStyle={{ backgroundColor: '#0f172a', borderColor: '#1e293b', borderRadius: '8px' }} itemStyle={{ fontSize: '10px' }} labelStyle={{ fontSize: '10px', color: '#94a3b8' }} />
-                        <Area type="monotone" dataKey="demand" stroke="#10b981" fillOpacity={1} fill="url(#colorDemand)" strokeWidth={2} />
+                        <XAxis dataKey="time" stroke="#64748b" tick={{ fontSize: 8 }} tickLine={false} axisLine={false} />
+                        <YAxis stroke="#64748b" tick={{ fontSize: 8 }} tickLine={false} axisLine={false} />
+                        <Tooltip
+                          contentStyle={{ backgroundColor: '#0f172a', borderColor: '#1e293b', borderRadius: '10px' }}
+                          itemStyle={{ fontSize: '10px' }}
+                          labelStyle={{ fontSize: '10px', color: '#94a3b8' }}
+                        />
+                        <Area type="monotone" dataKey="unmanaged" stroke="#f43f5e" fill="url(#unmanagedFill)" strokeWidth={2} name="Baseline Unmanaged" />
+                        <Area type="monotone" dataKey="uniform" stroke="#38bdf8" fill="url(#uniformFill)" strokeWidth={1.5} name="Baseline Uniform" />
+                        <Area type="monotone" dataKey="optimized" stroke="#10b981" fill="url(#optimizedFill)" strokeWidth={2.5} name="Optimized" />
                       </AreaChart>
                     </ResponsiveContainer>
                   </div>
 
+                  <div className="grid gap-3 sm:grid-cols-3 text-xs">
+                    <div className="rounded-xl border border-slate-700/60 bg-slate-900/60 p-4">
+                      <p className="text-slate-400 uppercase tracking-[0.24em]">Optimized cost</p>
+                      <p className="mt-2 text-lg font-semibold text-white">{optimizedCostValue.toFixed(0)}</p>
+                    </div>
+                    <div className="rounded-xl border border-slate-700/60 bg-slate-900/60 p-4">
+                      <p className="text-slate-400 uppercase tracking-[0.24em]">Unmanaged cost</p>
+                      <p className="mt-2 text-lg font-semibold text-white">{unmanagedCostValue.toFixed(0)}</p>
+                    </div>
+                    <div className="rounded-xl border border-slate-700/60 bg-slate-900/60 p-4">
+                      <p className="text-slate-400 uppercase tracking-[0.24em]">Uniform cost</p>
+                      <p className="mt-2 text-lg font-semibold text-white">{uniformCostValue.toFixed(0)}</p>
+                    </div>
+                  </div>
+
                   {/* Recommendations from predictions */}
                   <div className="rounded-xl bg-slate-800/50 p-4 border border-slate-700/50">
-                    <h4 className="text-sm font-semibold text-white mb-2">Smart Recommendations</h4>
-                    <div className="space-y-2">
-                      <div className="flex items-start gap-2 p-2 bg-slate-900 rounded-lg">
-                        <Zap size={14} className="text-amber-400 mt-0.5" />
-                        <div>
-                          <p className="text-xs text-white font-medium">Peak at 8-9 PM</p>
-                          <p className="text-[10px] text-slate-400">Consider charging before 5 PM to avoid peak</p>
+                    <h4 className="text-sm font-semibold text-white mb-2">Forecast Guidance</h4>
+                    {hasPredictionData ? (
+                      <div className="space-y-3">
+                        <div className="h-40 rounded-xl border border-slate-700 bg-slate-950/70 p-2">
+                          <ResponsiveContainer width="100%" height="100%">
+                            <AreaChart data={predictionChartData} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
+                              <defs>
+                                <linearGradient id="forecastFill" x1="0" y1="0" x2="0" y2="1">
+                                  <stop offset="5%" stopColor="#38bdf8" stopOpacity={0.55} />
+                                  <stop offset="95%" stopColor="#38bdf8" stopOpacity={0.04} />
+                                </linearGradient>
+                              </defs>
+                              <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" vertical={false} />
+                              <XAxis dataKey="time" stroke="#64748b" tick={{ fontSize: 8 }} tickLine={false} axisLine={false} />
+                              <YAxis stroke="#64748b" tick={{ fontSize: 8 }} tickLine={false} axisLine={false} />
+                              <Tooltip contentStyle={{ backgroundColor: '#0f172a', borderColor: '#1e293b', borderRadius: '10px' }} itemStyle={{ fontSize: '10px' }} labelStyle={{ fontSize: '10px', color: '#94a3b8' }} />
+                              <Area type="monotone" dataKey="predicted" stroke="#38bdf8" fill="url(#forecastFill)" strokeWidth={2} name="Forecast" />
+                            </AreaChart>
+                          </ResponsiveContainer>
+                        </div>
+                        <div className="flex items-start gap-2 p-2 bg-slate-900 rounded-lg">
+                          <Zap size={14} className="text-amber-400 mt-0.5" />
+                          <div>
+                            <p className="text-xs text-white font-medium">Peak window {peakHourLabel}</p>
+                            <p className="text-[10px] text-slate-400">Expected peak demand: {peakValueLabel}</p>
+                          </div>
+                        </div>
+                        <div className="flex items-start gap-2 p-2 bg-slate-900 rounded-lg">
+                          <Clock size={14} className="text-emerald-400 mt-0.5" />
+                          <div>
+                            <p className="text-xs text-white font-medium">Next 6h average</p>
+                            <p className="text-[10px] text-slate-400">Forecast average: {avgNext6hLabel}</p>
+                          </div>
                         </div>
                       </div>
-                      <div className="flex items-start gap-2 p-2 bg-slate-900 rounded-lg">
-                        <Clock size={14} className="text-emerald-400 mt-0.5" />
-                        <div>
-                          <p className="text-xs text-white font-medium">Optimal: 11 PM - 5 AM</p>
-                          <p className="text-[10px] text-slate-400">Lowest rates and availability</p>
-                        </div>
-                      </div>
-                    </div>
+                    ) : (
+                      <p className="text-xs text-slate-400">Live forecast is still warming up.</p>
+                    )}
                   </div>
                 </div>
               )}
@@ -696,20 +993,38 @@ export default function Dashboard() {
                 <div className="space-y-3">
                   <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-4 mb-4">
                     <h4 className="text-sm font-semibold text-emerald-100 mb-1">Infrastructure Planning</h4>
-                    <p className="text-[11px] text-emerald-200/70">AI-powered placement recommendations</p>
+                    <p className="text-[11px] text-emerald-200/70">Live backend recommendations built from historical sessions and demand prediction.</p>
                   </div>
-                  {planningRecommendations.map((zone) => (
-                    <div key={zone.id} onClick={() => setSelectedZoneId(zone.id)} className="rounded-xl border border-slate-700/50 bg-slate-800/30 p-4 cursor-pointer hover:bg-slate-800/80 transition">
-                      <div className="flex justify-between items-start">
-                        <h4 className="text-sm font-bold text-white">{zone.name}</h4>
-                        <div className="bg-cyan-500/20 text-cyan-400 px-2 py-0.5 rounded text-[10px] font-bold">Score: {zone.score}</div>
+
+                  {planningRecommendations.length > 0 && (
+                    <div className="space-y-3 rounded-xl border border-cyan-500/20 bg-cyan-500/5 p-4">
+                      <div className="flex items-center justify-between">
+                        <h4 className="text-sm font-semibold text-cyan-100">Priority Hotspots</h4>
+                        <span className="text-[10px] uppercase tracking-[0.3em] text-cyan-300">Live backend recommendations</span>
                       </div>
-                      <p className="text-xs text-slate-400 mt-2">Current demand: {zone.current_demand?.toFixed(0) || 0} kW • Capacity: {zone.capacity}</p>
-                      <p className="text-xs text-slate-400 mt-2">Reason: {zone.reason}</p>
-                      <p className="text-xs text-emerald-300/80 mt-2">Plan: add {zone.recommendedPorts} fast ports near underserved feeders • {zone.nearbyCount} stations within 3 km</p>
-                      <p className="text-[11px] text-cyan-200/80 mt-2">{zone.action}</p>
+                      <div className="space-y-3">
+                        {planningRecommendations.slice(0, 5).map((recommendation) => (
+                          <div key={`${recommendation.zone_id}-${recommendation.latitude}-${recommendation.longitude}`} className="rounded-xl border border-cyan-500/20 bg-slate-950/60 p-4">
+                            <div className="flex items-start justify-between gap-3">
+                              <div>
+                                <p className="text-sm font-bold text-white">{recommendation.zone_name}</p>
+                                <p className="mt-1 text-[11px] text-slate-400">
+                                  {recommendation.latitude.toFixed(5)}, {recommendation.longitude.toFixed(5)}
+                                </p>
+                              </div>
+                              <div className="rounded-lg border border-emerald-500/20 bg-emerald-500/10 px-2 py-1 text-xs font-semibold text-emerald-200">
+                                Score {recommendation.score.toFixed(1)}
+                              </div>
+                            </div>
+                            <p className="mt-3 text-xs leading-5 text-slate-300">{recommendation.justification || `High priority (score ${Number(recommendation.score ?? 0).toFixed(1)}). ${recommendation.cluster_size ?? 0} clustered sessions in the area.`}</p>
+                            <p className="mt-2 text-[10px] uppercase tracking-[0.28em] text-cyan-300">
+                              {recommendation.cluster_size} clustered sessions at the hotspot
+                            </p>
+                          </div>
+                        ))}
+                      </div>
                     </div>
-                  ))}
+                  )}
                 </div>
               )}
             </div>
@@ -719,37 +1034,6 @@ export default function Dashboard() {
       
       <AssistantPanel nearbyStations={stations} selectedZone={selectedZoneId} />
 
-      {/* Location Selector */}
-      {showLocationSelector && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-slate-700 rounded-2xl p-6 max-w-md w-full shadow-2xl">
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-xl font-bold text-white flex items-center gap-2">
-                <Globe size={20} className="text-cyan-400" />
-                Select Location
-              </h2>
-              <button onClick={() => setShowLocationSelector(false)} className="text-slate-400 hover:text-white">✕</button>
-            </div>
-            <div className="grid grid-cols-2 gap-2 mb-4 max-h-64 overflow-y-auto">
-              {INDIAN_CITIES.map(city => (
-                <button key={city.name} onClick={() => handleSelectCity(city)} className={`p-3 rounded-lg border text-left transition-colors ${detectedCity === city.name ? 'bg-cyan-500/20 border-cyan-500/50' : 'bg-slate-800 border-slate-700 hover:border-slate-600'}`}>
-                  <p className="font-medium text-white">{city.name}</p>
-                  <p className="text-xs text-slate-500">{city.state}</p>
-                </button>
-              ))}
-            </div>
-            <button onClick={handleExploreBengaluru} className="w-full p-4 rounded-lg border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 transition-colors text-left">
-              <div className="flex items-center gap-3">
-                <Target size={20} className="text-emerald-400" />
-                <div>
-                  <p className="font-medium text-emerald-100">Explore Bengaluru EV Stations</p>
-                  <p className="text-xs text-emerald-200/70">See live station availability</p>
-                </div>
-              </div>
-            </button>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

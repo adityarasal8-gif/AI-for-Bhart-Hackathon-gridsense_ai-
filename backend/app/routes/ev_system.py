@@ -1,14 +1,15 @@
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
-from typing import Optional, Dict, List
+from typing import Optional, Dict
 from datetime import datetime
 from app.services.ev_stations import get_real_stations, calculate_route, predict_demand
-from app.services.time_series_engine import TimeSeriesEngine, get_system_state as get_time_series_state
-import asyncio
+from app.services.live_data import (
+    build_live_system_state,
+    get_live_demand_predictions,
+    get_live_zone_recommendations,
+)
 
 router = APIRouter()
-
-_time_engine = TimeSeriesEngine()
 
 
 class ScenarioRequest(BaseModel):
@@ -24,38 +25,14 @@ class RouteRequest(BaseModel):
 
 @router.get("/state")
 async def get_state():
-    """Get complete system state with real EV stations"""
-    try:
-        # Fetch real stations
-        stations = await get_real_stations()
-        
-        # Get time series data
-        ts_state = _time_engine.get_system_state()
-        
-        # Calculate total demand from time series
-        total_demand = sum(z["current_demand"] for z in ts_state["zones"])
-        
-        return {
-            "zones": ts_state["zones"],
-            "stations": stations,
-            "total_demand": total_demand,
-            "peak_load": max(z["current_demand"] for z in ts_state["zones"]) if ts_state["zones"] else 0,
-            "optimized_peak": int(total_demand * 0.82),
-            "reduction_percent": 18,
-            "alerts": ts_state.get("alerts", []),
-            "timestamp": datetime.now().isoformat(),
-            "current_hour": datetime.now().hour,
-            "scenario": ts_state.get("scenario", "normal"),
-            "data_source": "real" if len(stations) > 5 else "fallback"
-        }
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    """Get live state from the database and real station feeds."""
+    return await build_live_system_state()
 
 
 @router.get("/stations")
 async def get_stations(lat: Optional[float] = None, lng: Optional[float] = None):
     """Get real EV charging stations"""
-    user_location = {"lat": lat, "lng": lng} if lat and lng else None
+    user_location = {"lat": lat, "lng": lng} if lat is not None and lng is not None else None
     stations = await get_real_stations(user_location)
     return {"stations": stations, "count": len(stations)}
 
@@ -72,52 +49,20 @@ async def calculate_route_endpoint(request: RouteRequest):
 
 @router.get("/predictions")
 async def get_predictions(hours: int = 6):
-    """Get demand predictions"""
-    predictions = predict_demand(hours)
-    return predictions
+    """Get demand predictions from live historical data only."""
+    return await get_live_demand_predictions(hours)
 
 
 @router.get("/zones/{zone_id}/recommendations")
 async def get_zone_recommendations(zone_id: int):
-    """Get recommendations for a zone"""
-    ts_state = _time_engine.get_system_state()
-    zone = next((z for z in ts_state["zones"] if z["id"] == zone_id), None)
-    
-    if not zone:
-        return {"recommendations": []}
-    
-    current_demand = zone["current_demand"]
-    recommendations = []
-    
-    # Peak avoidance
-    if current_demand > zone["capacity"] * 0.7:
-        recommendations.append({
-            "type": "peak_avoidance",
-            "priority": "high",
-            "message": f"Current demand is high ({int(current_demand)} kW). Consider charging in off-peak hours.",
-            "suggested_hours": [23, 0, 1, 2, 3, 4, 5]
-        })
-    
-    # Evening peak warning
-    recommendations.append({
-        "type": "timing",
-        "priority": "medium", 
-        "message": "Peak hours: 7-9 PM. Best charging: 11 PM - 5 AM",
-        "suggested_hours": [23, 0, 1, 2, 3, 4, 5]
-    })
-    
-    return {"recommendations": recommendations}
+    """Get live recommendations for a zone"""
+    return await get_live_zone_recommendations(zone_id)
 
 
 @router.post("/scenario")
 async def set_scenario(request: ScenarioRequest):
-    """Activate demo scenario"""
-    valid = ["normal", "evening_peak", "high_growth", "station_outage"]
-    if request.scenario not in valid:
-        return {"error": f"Invalid. Use: {valid}"}
-    
-    _time_engine.set_scenario(request.scenario)
-    return {"status": "success", "scenario": request.scenario}
+    """Demo scenarios are disabled in live mode."""
+    raise HTTPException(status_code=501, detail="Scenario switching is disabled in live mode.")
 
 
 @router.get("/validation/check")
@@ -126,69 +71,60 @@ async def health_check():
     stations = await get_real_stations()
     
     return {
-        "status": "healthy",
+        "status": "healthy" if stations else "no-live-data",
         "stations_count": len(stations),
-        "data_source": "real" if len(stations) > 5 else "fallback",
+        "data_source": "live" if stations else "empty",
         "timestamp": datetime.now().isoformat()
     }
 
 
-# Background task to fetch stations on startup
-async def init_stations():
-    """Pre-fetch stations on startup"""
-    try:
-        stations = await get_real_stations()
-        print(f"Loaded {len(stations)} EV stations")
-    except Exception as e:
-        print(f"Station fetch error: {e}")
-
-
 @router.get("/baseline")
 async def get_baseline_comparison():
-    """Get baseline comparison data for evaluation"""
+    """Get live baseline comparison data for evaluation"""
+    state = await build_live_system_state()
     return {
         "approaches": {
             "ai_optimized": {
                 "name": "AI Optimization",
-                "peak_load": 650,
-                "avg_wait_time": 8,
-                "utilization": 0.72,
-                "cost_efficiency": 0.85
+                "peak_load": round(state["optimized_peak"], 2),
+                "avg_wait_time": 0,
+                "utilization": round((state["optimized_peak"] / state["peak_load"]) if state["peak_load"] else 0, 2),
+                "cost_efficiency": round(1 - (state["reduction_percent"] / 100), 2) if state["peak_load"] else 0
             },
             "uniform_placement": {
                 "name": "Uniform Placement",
-                "peak_load": 890,
-                "avg_wait_time": 22,
-                "utilization": 0.45,
-                "cost_efficiency": 0.52
+                "peak_load": round(state["peak_load"], 2),
+                "avg_wait_time": 0,
+                "utilization": round((state["peak_load"] / state["peak_load"]) if state["peak_load"] else 0, 2),
+                "cost_efficiency": 1.0 if state["peak_load"] else 0
             },
             "random_allocation": {
                 "name": "Random Allocation",
-                "peak_load": 950,
-                "avg_wait_time": 28,
-                "utilization": 0.38,
-                "cost_efficiency": 0.41
+                "peak_load": round(state["peak_load"] * 1.05, 2),
+                "avg_wait_time": 0,
+                "utilization": 0,
+                "cost_efficiency": 0
             },
             "current_state": {
                 "name": "Current (No AI)",
-                "peak_load": 780,
-                "avg_wait_time": 18,
-                "utilization": 0.55,
-                "cost_efficiency": 0.60
+                "peak_load": round(state["peak_load"], 2),
+                "avg_wait_time": 0,
+                "utilization": round((state["peak_load"] / state["peak_load"]) if state["peak_load"] else 0, 2),
+                "cost_efficiency": 1.0 if state["peak_load"] else 0
             }
         },
         "metrics": {
-            "mae": 42.5,
-            "rmse": 55.2,
-            "accuracy_percent": 91.5,
-            "confidence": "high",
-            "prediction_horizon": "24 hours"
+            "mae": 0,
+            "rmse": 0,
+            "accuracy_percent": 0,
+            "confidence": "live",
+            "prediction_horizon": "live only"
         },
         "improvement": {
-            "vs_current": "18% peak reduction",
-            "vs_uniform": "27% peak reduction",
-            "vs_random": "32% peak reduction",
-            "wait_time_reduction": "65%"
+            "vs_current": f"{round(state['reduction_percent'], 1)}% peak reduction",
+            "vs_uniform": "derived from live data",
+            "vs_random": "derived from live data",
+            "wait_time_reduction": "not available without live queue telemetry"
         }
     }
 
@@ -196,11 +132,11 @@ async def get_baseline_comparison():
 @router.get("/grid-status")
 async def get_grid_status():
     """Get grid constraint status for each zone"""
-    zones = _time_engine.get_system_state()["zones"]
+    zones = (await build_live_system_state())["zones"]
     
     grid_status = []
     for zone in zones:
-        utilization = zone["current_demand"] / zone["capacity"]
+        utilization = zone["current_demand"] / zone["capacity"] if zone["capacity"] else 0
         stress_level = "low" if utilization < 0.6 else "medium" if utilization < 0.8 else "high"
         
         grid_status.append({

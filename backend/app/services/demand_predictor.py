@@ -1,75 +1,131 @@
-from sklearn.linear_model import LinearRegression
-from sklearn.preprocessing import StandardScaler
+from xgboost import XGBRegressor
 import numpy as np
-import pandas as pd
 from datetime import datetime, timedelta
-from sqlalchemy.orm import Session
 from sqlalchemy import extract
 from app.database import SessionLocal
 from app.models import ChargingSession, Zone, DemandLog
 from app.utils.cache import get_cache, set_cache
 from typing import Tuple, List, Dict
+from collections import defaultdict
 import asyncio
 
 class DemandPredictor:
     def __init__(self):
         self.model = None
-        self.scaler = StandardScaler()
         self.trained = False
+        self.residual_std = 10.0
 
-    def train_model(self, zone_id: int):
-        """Train model on historical data for a zone"""
+    def _load_hourly_history(self, zone_id: int, days: int = 60, until: datetime | None = None) -> List[Dict]:
         db = SessionLocal()
         try:
-            # Get last 30 days of data
-            end_date = datetime.now()
-            start_date = end_date - timedelta(days=30)
+            end_date = until or datetime.now()
+            start_date = end_date - timedelta(days=days)
 
-            sessions = db.query(ChargingSession).join(ChargingSession.station).filter(
+            sessions = db.query(ChargingSession.start_time, ChargingSession.energy_used).join(
+                ChargingSession.station
+            ).filter(
                 ChargingSession.start_time >= start_date,
+                ChargingSession.start_time <= end_date,
                 ChargingSession.station.has(zone_id=zone_id)
             ).all()
 
-            if len(sessions) < 10:
-                return False  # Not enough data
+            hourly_map = defaultdict(float)
+            for start_time, energy_used in sessions:
+                hour = start_time.replace(minute=0, second=0, microsecond=0)
+                hourly_map[hour] += float(energy_used or 0)
 
-            # Aggregate by hour
-            hourly_data = {}
-            for session in sessions:
-                hour = session.start_time.replace(minute=0, second=0, microsecond=0)
-                if hour not in hourly_data:
-                    hourly_data[hour] = 0
-                hourly_data[hour] += session.energy_used or 0
-
-            # Create features
-            X = []
-            y = []
-            for hour, demand in hourly_data.items():
-                features = [
-                    hour.hour,  # hour of day
-                    hour.weekday(),  # day of week
-                    1 if hour.weekday() >= 5 else 0,  # weekend
-                    demand  # previous demand (for now, use current)
-                ]
-                X.append(features)
-                y.append(demand)
-
-            if len(X) < 5:
-                return False
-
-            X = np.array(X)
-            y = np.array(y)
-
-            self.scaler.fit(X)
-            X_scaled = self.scaler.transform(X)
-
-            self.model = LinearRegression()
-            self.model.fit(X_scaled, y)
-            self.trained = True
-            return True
-
+            return [
+                {"timestamp": hour, "demand": demand}
+                for hour, demand in sorted(hourly_map.items(), key=lambda item: item[0])
+            ]
         finally:
+            db.expunge_all()
             db.close()
+
+    def _feature_vector(self, history: List[Dict], index: int, target_datetime: datetime | None = None) -> List[float]:
+        target_time = target_datetime or history[index]["timestamp"]
+        prev_1 = history[index - 1]["demand"] if index >= 1 else 0.0
+        prev_2 = history[index - 2]["demand"] if index >= 2 else prev_1
+        prev_3 = history[index - 3]["demand"] if index >= 3 else prev_2
+        recent_window = [history[i]["demand"] for i in range(max(0, index - 6), index)]
+        rolling_3 = float(np.mean([prev_1, prev_2, prev_3])) if recent_window else prev_1
+        rolling_6 = float(np.mean(recent_window)) if recent_window else rolling_3
+        trend = prev_1 - prev_3
+
+        return [
+            target_time.hour,
+            target_time.weekday(),
+            1 if target_time.weekday() >= 5 else 0,
+            target_time.month,
+            target_time.day,
+            prev_1,
+            prev_2,
+            prev_3,
+            rolling_3,
+            rolling_6,
+            trend,
+        ]
+
+    def _future_feature_vector(self, history: List[Dict], target_datetime: datetime) -> List[float]:
+        recent = [item["demand"] for item in history[-6:]]
+        if not recent:
+            recent = [30.0]
+
+        prev_1 = recent[-1]
+        prev_2 = recent[-2] if len(recent) >= 2 else prev_1
+        prev_3 = recent[-3] if len(recent) >= 3 else prev_2
+        rolling_3 = float(np.mean([prev_1, prev_2, prev_3]))
+        rolling_6 = float(np.mean(recent))
+        trend = prev_1 - prev_3
+
+        return [
+            target_datetime.hour,
+            target_datetime.weekday(),
+            1 if target_datetime.weekday() >= 5 else 0,
+            target_datetime.month,
+            target_datetime.day,
+            prev_1,
+            prev_2,
+            prev_3,
+            rolling_3,
+            rolling_6,
+            trend,
+        ]
+
+    def train_model(self, zone_id: int):
+        """Train model on historical data for a zone"""
+        history = self._load_hourly_history(zone_id, days=90)
+        if len(history) < 8:
+            return False
+
+        X = []
+        y = []
+
+        for index in range(3, len(history)):
+            X.append(self._feature_vector(history, index))
+            y.append(history[index]["demand"])
+
+        if len(X) < 5:
+            return False
+
+        X = np.asarray(X, dtype=float)
+        y = np.asarray(y, dtype=float)
+
+        self.model = XGBRegressor(
+            n_estimators=160,
+            max_depth=4,
+            learning_rate=0.08,
+            subsample=0.9,
+            colsample_bytree=0.9,
+            objective="reg:squarederror",
+            random_state=42,
+            n_jobs=1,
+        )
+        self.model.fit(X, y)
+        residuals = y - self.model.predict(X)
+        self.residual_std = float(np.std(residuals)) if len(residuals) > 1 else max(5.0, float(np.mean(y)) * 0.1)
+        self.trained = True
+        return True
 
     def predict_demand(self, zone_id: int, target_datetime: datetime) -> Tuple[float, float, List[str]]:
         """Predict demand with confidence and factors"""
@@ -83,18 +139,21 @@ class DemandPredictor:
             self.train_model(zone_id)
 
         if self.trained:
-            # Use model
-            features = np.array([[
-                target_datetime.hour,
-                target_datetime.weekday(),
-                1 if target_datetime.weekday() >= 5 else 0,
-                50  # fallback previous demand
-            ]])
-
-            features_scaled = self.scaler.transform(features)
-            prediction = max(0, self.model.predict(features_scaled)[0])
-            confidence = 0.75  # Simplified
-            factors = ["ML model prediction", "historical patterns"]
+            history = self._load_hourly_history(zone_id, days=30, until=target_datetime)
+            if len(history) >= 3:
+                feature_row = np.asarray([self._future_feature_vector(history, target_datetime)], dtype=float)
+                prediction = max(0.0, float(self.model.predict(feature_row)[0]))
+                confidence = max(0.55, min(0.95, 1.0 - (self.residual_std / max(prediction, 1.0))))
+                factors = [
+                    "xgboost forecast",
+                    f"hour={target_datetime.hour}",
+                    "evening peak pattern" if 18 <= target_datetime.hour <= 22 else "off-peak pattern",
+                    "historical load history",
+                ]
+            else:
+                prediction = 30.0
+                confidence = 0.55
+                factors = ["insufficient recent history", "fallback baseline"]
         else:
             # Heuristic fallback
             base_demand = 30
@@ -111,8 +170,15 @@ class DemandPredictor:
         }
         set_cache(cache_key, result, 1800)  # Cache for 30 min
 
-        # Log the prediction
-        asyncio.create_task(self._log_demand(zone_id, prediction))
+        # Log the prediction when an event loop is available; otherwise execute synchronously.
+        try:
+            loop = asyncio.get_running_loop()
+            loop.create_task(self._log_demand(zone_id, prediction))
+        except RuntimeError:
+            try:
+                asyncio.run(self._log_demand(zone_id, prediction))
+            except Exception:
+                pass
 
         return prediction, confidence, factors
 
@@ -209,6 +275,7 @@ class DemandPredictor:
                 return 30 * (1.5 if 18 <= target_time.hour <= 22 else 1.0)
 
         finally:
+            db.expunge_all()
             db.close()
 
     async def _log_demand(self, zone_id: int, demand_value: float):
@@ -224,4 +291,5 @@ class DemandPredictor:
         except Exception as e:
             print(f"Error logging demand: {e}")
         finally:
+            db.expunge_all()
             db.close()

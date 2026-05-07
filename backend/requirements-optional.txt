@@ -1,0 +1,6 @@
+# Optional/experimental heavy deps (install only if you need them)
+# These may require newer Python or system libraries.
+ortools==9.15.6755
+numpy==2.1.0
+# If you need a newer scikit-learn compatible with NumPy 2.x, consider upgrading scikit-learn
+# scikit-learn==1.4.0

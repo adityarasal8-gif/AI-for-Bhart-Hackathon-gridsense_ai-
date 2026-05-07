@@ -15,13 +15,15 @@ def seed_data():
 
     try:
         print("🌱 Seeding database...")
+        
+        from app.utils.auth import get_password_hash
 
         # Create admin user (check if exists)
         existing_admin = db.query(User).filter(User.email == "admin@evcharging.com").first()
         if not existing_admin:
             admin = User(
                 email="admin@evcharging.com",
-                password_hash="$2b$12$LQv3c1yqBWVHxkd0LHAkCOYz6TtxMQJqhN8/LewfBPj6fM9q7F6W",  # password: admin123
+                password_hash=get_password_hash("admin123"),
                 role="admin"
             )
             db.add(admin)
@@ -29,7 +31,6 @@ def seed_data():
         # Create demo user (check if exists)
         existing_demo = db.query(User).filter(User.email == "demo@example.com").first()
         if not existing_demo:
-            from app.utils.auth import get_password_hash
             demo = User(
                 email="demo@example.com",
                 password_hash=get_password_hash("password123"),
@@ -41,11 +42,11 @@ def seed_data():
         existing_zones = db.query(Zone).count()
         if existing_zones == 0:
             zones_data = [
-                {"name": "Downtown", "lat_center": 40.7128, "lng_center": -74.0060},
-                {"name": "Midtown", "lat_center": 40.7589, "lng_center": -73.9851},
-                {"name": "Brooklyn", "lat_center": 40.6782, "lng_center": -73.9442},
-                {"name": "Queens", "lat_center": 40.7282, "lng_center": -73.7949},
-                {"name": "Bronx", "lat_center": 40.8448, "lng_center": -73.8648},
+                {"name": "Indiranagar", "lat_center": 12.97, "lng_center": 77.64},
+                {"name": "Whitefield", "lat_center": 12.97, "lng_center": 77.73},
+                {"name": "Koramangala", "lat_center": 12.94, "lng_center": 77.63},
+                {"name": "HSR Layout", "lat_center": 12.93, "lng_center": 77.62},
+                {"name": "Marathahalli", "lat_center": 12.96, "lng_center": 77.74},
             ]
 
             zones = []
