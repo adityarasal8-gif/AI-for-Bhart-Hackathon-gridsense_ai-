@@ -1,7 +1,27 @@
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from app.routes import auth, demand, optimize, compare, locations, simulate, realtime, forecast, impact, alerts, roi, dashboard, stations, demo, advanced, system, ev_system
+from app.routes import (
+    auth,
+    demand,
+    optimize,
+    compare,
+    locations,
+    simulate,
+    realtime,
+    forecast,
+    impact,
+    alerts,
+    roi,
+    dashboard,
+    stations,
+    demo,
+    advanced,
+    system,
+    ev_system,
+    portal,
+    copilot,
+)
 from app.database import engine, Base, ensure_charging_station_schema
 from app.services.explainability_engine import ExplainabilityEngine
 from app.services.ev_stations import station_fetcher
@@ -126,8 +146,15 @@ async def start_background_tasks():
     try:
         station_fetcher.refresh_cache_async()
         logger.info("Triggered background fetch for real EV stations")
-        inserted = await refresh_osm_station_inventory(force=True)
-        logger.info(f"Materialized {inserted} OSM charging stations into the database")
+
+        async def warmup_osm_inventory() -> None:
+            try:
+                inserted = await refresh_osm_station_inventory(force=True)
+                logger.info(f"Materialized {inserted} OSM charging stations into the database")
+            except Exception as exc:
+                logger.warning(f"OSM station warmup skipped: {exc}")
+
+        asyncio.create_task(warmup_osm_inventory())
     except Exception as exc:
         logger.warning(f"EV station warmup skipped: {exc}")
     logger.info("App startup complete - operating in live-data only mode")
@@ -171,6 +198,8 @@ app.include_router(demo.router, prefix="/demo", tags=["Demo Scenarios"])
 app.include_router(advanced.router, prefix="/advanced", tags=["Advanced Analytics"])
 app.include_router(system.router, prefix="/system", tags=["Time-Series System"])
 app.include_router(ev_system.router, prefix="/ev", tags=["EV System"])
+app.include_router(portal.router, prefix="/portal", tags=["Role Portals"])
+app.include_router(copilot.router, prefix="/ai", tags=["AI Copilot"])
 
 @app.get("/")
 async def root():

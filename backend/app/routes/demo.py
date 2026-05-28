@@ -6,7 +6,7 @@ router = APIRouter()
 async def get_demo_scenario():
     """Return a curated demo scenario showing the value of the optimization system."""
     return {
-        "scenario_name": "Peak Evening Grid Stress (Bengaluru Zone 3)",
+        "scenario_name": "Peak Evening Grid Stress (Almaty Zone 3)",
         "current_state": {
             "time": "19:00",
             "grid_load": 950.5,
@@ -23,7 +23,7 @@ async def get_demo_scenario():
         },
         "impact": {
             "peak_reduction_percent": 22.14,
-            "estimated_savings_inr": 145000,
+            "estimated_savings_kzt": 870000,
             "blackout_risk_reduction": "High"
         }
     }

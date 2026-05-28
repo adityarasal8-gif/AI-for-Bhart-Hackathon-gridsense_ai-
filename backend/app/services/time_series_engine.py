@@ -2,6 +2,8 @@ import math
 import random
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
+from app.services.demand_predictor import DemandPredictor
+from app.services.zone_catalog import ZONE_CATALOG
 
 class TimeSeriesEngine:
     """
@@ -56,21 +58,24 @@ class TimeSeriesEngine:
             'high_growth': {'multiplier': 1.5},
             'station_outage': {'affected_zones': [], 'multiplier': 2.0}
         }
+        self.predictor = DemandPredictor()
         
     def _initialize_zones(self) -> List[Dict]:
         """Initialize zone data with time-series storage."""
-        return [
-            {
-                'id': i + 1,
-                'name': ['Indiranagar', 'Koramangala', 'Whitefield', 'Electronic City', 'Jayanagar'][i],
-                'lat': [12.9784, 12.9279, 12.9698, 12.8399, 12.9299][i],
-                'lng': [77.6408, 77.6271, 77.7499, 77.6770, 77.5826][i],
-                'capacity': 1000,
-                'base_demand_modifier': 0.8 + random.random() * 0.4,
-                'time_series': self._generate_zone_time_series(),
-            }
-            for i in range(self.zone_count)
-        ]
+        zones = []
+        for i, zone in enumerate(ZONE_CATALOG[: self.zone_count]):
+            zones.append(
+                {
+                    'id': int(zone['id']),
+                    'name': str(zone['name']),
+                    'lat': float(zone['lat']),
+                    'lng': float(zone['lng']),
+                    'capacity': int(zone['capacity']),
+                    'base_demand_modifier': 0.8 + random.random() * 0.4,
+                    'time_series': self._generate_zone_time_series(),
+                }
+            )
+        return zones
     
     def _generate_zone_time_series(self) -> Dict[str, List[float]]:
         """Generate realistic multi-day time series for a zone."""
@@ -270,10 +275,13 @@ class TimeSeriesEngine:
             
             total_demand += current
             
-            # Determine status based on demand
-            if current > zone['capacity'] * 0.85:
+            # Predictive Mapping: Determine status based on XGBoost prediction for +15 minutes
+            future_time = datetime.now() + timedelta(minutes=15)
+            predicted_15m, _, _ = self.predictor.predict_demand(zone['id'], future_time)
+            
+            if predicted_15m > zone['capacity'] * 0.85:
                 status = 'RED'
-            elif current > zone['capacity'] * 0.6:
+            elif predicted_15m > zone['capacity'] * 0.6:
                 status = 'YELLOW'
             else:
                 status = 'GREEN'

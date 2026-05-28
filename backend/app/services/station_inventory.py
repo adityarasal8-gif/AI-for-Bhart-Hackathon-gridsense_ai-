@@ -107,7 +107,7 @@ async def refresh_osm_station_inventory(force: bool = False) -> int:
 
     from app.services.ev_stations import station_fetcher
 
-    raw_stations = await station_fetcher.fetch_bengaluru_stations()
+    raw_stations = await station_fetcher.fetch_almaty_stations()
     if not raw_stations:
         return 0
 

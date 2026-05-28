@@ -73,7 +73,7 @@ export default function Footer() {
           flexWrap:'wrap', gap:12,
           fontSize:12, color:'#3A4A5E',
         }}>
-          <span>© 2026 GridSense AI · BESCOM EV Track · v1.0 · Built for India</span>
+          <span>© 2026 GridSense AI · Almaty EV Track · v1.0 · Built for Kazakhstan</span>
           <div style={{ display:'flex', gap:20 }}>
             {['Privacy Policy','Terms','Data Processing','Cookies'].map(l => (
               <a key={l} href="#" style={{ color:'#3A4A5E', textDecoration:'none', cursor:'none', transition:'color 0.2s' }}

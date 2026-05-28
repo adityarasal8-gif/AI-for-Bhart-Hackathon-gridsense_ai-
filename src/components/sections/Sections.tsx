@@ -29,7 +29,7 @@ export default function Sections() {
       <div className="trust" id="trust">
         <span className="trust-label">Used by grid operators &amp; smart city teams</span>
         <div className="trust-logos">
-          {['BESCOM','BBMP','Smart Cities','CESL','NTPC','Power Grid'].map(l => (
+          {['Almaty Energy','Akimat','Smart Cities','CESL','NTPC','Power Grid'].map(l => (
             <span key={l} className="trust-logo">{l}</span>
           ))}
         </div>
@@ -201,7 +201,7 @@ export default function Sections() {
         <div>
           <strong style={{ color: 'var(--text)', fontWeight: 700 }}>GridSense AI</strong>
           <span style={{ margin: '0 10px', color: 'var(--border2)' }}>·</span>
-          BESCOM EV Track · v1.0 · April 2026
+          Almaty EV Track · v1.0 · April 2026
         </div>
         <div style={{ display: 'flex', gap: 24 }}>
           {[['#demo','Demo'],['#metrics','Metrics'],['#usecases','Use Cases'],['#how','How It Works']].map(([h,l]) => (

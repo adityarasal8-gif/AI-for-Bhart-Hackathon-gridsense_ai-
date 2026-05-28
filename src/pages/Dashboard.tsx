@@ -85,21 +85,21 @@ const DEMAND_HEATMAP_LAYER: any = {
 
 // Prediction points removed — we show only the demand heatmap now.
 
-const BENGALURU_CENTER = { lat: 12.97, lng: 77.59 };
+const ALMATY_CENTER = { lat: 43.2389, lng: 76.8897 };
 
-const BENGALURU_ZONES = [
-  { id: 1, name: 'Indiranagar', lat: 12.9784, lng: 77.6408 },
-  { id: 2, name: 'Koramangala', lat: 12.9279, lng: 77.6271 },
-  { id: 3, name: 'Whitefield', lat: 12.9698, lng: 77.7499 },
-  { id: 4, name: 'Electronic City', lat: 12.8399, lng: 77.6770 },
-  { id: 5, name: 'Jayanagar', lat: 12.9299, lng: 77.5826 },
-  { id: 6, name: 'MG Road', lat: 12.9752, lng: 77.6060 },
-  { id: 7, name: 'Manyata Tech Park', lat: 13.0420, lng: 77.6200 },
-  { id: 8, name: 'Yelahanka', lat: 13.1007, lng: 77.5963 },
-  { id: 9, name: 'JP Nagar', lat: 12.9063, lng: 77.5857 },
-  { id: 10, name: 'Hebbal', lat: 13.0358, lng: 77.5970 },
-  { id: 11, name: 'Banashankari', lat: 12.9255, lng: 77.5468 },
-  { id: 12, name: 'Airport Corridor', lat: 13.1986, lng: 77.7066 },
+const ALMATY_ZONES = [
+  { id: 1, name: 'Medeu', lat: 43.1686, lng: 77.0599 },
+  { id: 2, name: 'Almaly', lat: 43.2567, lng: 76.9285 },
+  { id: 3, name: 'Bostandyk', lat: 43.2087, lng: 76.8330 },
+  { id: 4, name: 'Auezov', lat: 43.2235, lng: 76.8684 },
+  { id: 5, name: 'Nauryzbay', lat: 43.3008, lng: 76.8440 },
+  { id: 6, name: 'Samal', lat: 43.2340, lng: 76.9555 },
+  { id: 7, name: 'Turksib', lat: 43.3171, lng: 76.9500 },
+  { id: 8, name: 'Zhetysu', lat: 43.3382, lng: 76.9368 },
+  { id: 9, name: 'Alatau', lat: 43.3722, lng: 76.8469 },
+  { id: 10, name: 'Esentai', lat: 43.2192, lng: 76.8900 },
+  { id: 11, name: 'Koktem', lat: 43.2337, lng: 76.9051 },
+  { id: 12, name: 'Airport Corridor', lat: 43.3512, lng: 77.0327 },
 ];
 
 type LocationRecommendation = {
@@ -196,8 +196,8 @@ function formatCoordinate(coordinate: Coordinate): string {
 
 function buildMapSearchUrl(station: StationLike): string {
   const query = station.name
-    ? `${station.name} EV charging station Bengaluru`
-    : 'EV charging station Bengaluru';
+    ? `${station.name} EV charging station Almaty`
+    : 'EV charging station Almaty';
 
   const params = new URLSearchParams({
     api: '1',
@@ -243,8 +243,8 @@ async function fetchFirstApiResponse(path: string): Promise<any> {
   throw new Error(`Failed to fetch ${path} from all API candidates`);
 }
 
-function isWithinBengaluru(lat: number, lng: number): boolean {
-  return lat >= 12.75 && lat <= 13.2 && lng >= 77.4 && lng <= 77.9;
+function isWithinAlmaty(lat: number, lng: number): boolean {
+  return lat >= 42.6 && lat <= 43.6 && lng >= 76.6 && lng <= 77.4;
 }
 
 function KPICard({ title, value, hint, trend, upIsGood = false }: any) {
@@ -279,7 +279,7 @@ export default function Dashboard() {
   const [activeTab, setActiveTab] = useState<'insights' | 'impact' | 'planning'>('insights');
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [userLocation, setUserLocation] = useState<{lat: number; lng: number} | null>(null);
-  const [detectedCity, setDetectedCity] = useState<string>('Bengaluru');
+  const [detectedCity, setDetectedCity] = useState<string>('Almaty');
   const [locationEnabled, setLocationEnabled] = useState(false);
   const [locationBlocked, setLocationBlocked] = useState(false);
   const [directionOrigin, setDirectionOrigin] = useState<Coordinate | null>(null);
@@ -291,8 +291,8 @@ export default function Dashboard() {
   const [showChargingStations, setShowChargingStations] = useState(true);
   const [showPlanningHotspots, setShowPlanningHotspots] = useState(true);
   const [viewState, setViewState] = useState({
-    longitude: BENGALURU_CENTER.lng,
-    latitude: BENGALURU_CENTER.lat,
+    longitude: ALMATY_CENTER.lng,
+    latitude: ALMATY_CENTER.lat,
     zoom: 11
   });
 
@@ -347,7 +347,7 @@ export default function Dashboard() {
   // Map center sync
   useEffect(() => {
     if (mapRef.current) {
-      const center = userLocation || BENGALURU_CENTER;
+      const center = userLocation || ALMATY_CENTER;
       mapRef.current.flyTo({
         center: [center.lng, center.lat],
         zoom: userLocation ? 13 : 12,
@@ -366,8 +366,8 @@ export default function Dashboard() {
 
     if (points.length === 0) return;
 
-    const hasBengaluruData = points.some((point) => isWithinBengaluru(point.lat, point.lng));
-    if (hasBengaluruData) return;
+    const hasAlmatyData = points.some((point) => isWithinAlmaty(point.lat, point.lng));
+    if (hasAlmatyData) return;
 
     mapRef.current.flyTo({
       center: [points[0].lng, points[0].lat],
@@ -397,7 +397,7 @@ export default function Dashboard() {
 
   // Current zone data
   const selectedZone = zones.find(z => z.id === selectedZoneId);
-  const selectedZoneData = selectedZone || BENGALURU_ZONES.find(z => z.id === selectedZoneId);
+  const selectedZoneData = selectedZone || ALMATY_ZONES.find(z => z.id === selectedZoneId);
   const anchorCoordinate = userLocation || (selectedZoneData ? { lat: selectedZoneData.lat, lng: selectedZoneData.lng } : null);
 
   const stationsWithDistance = stations.map((station) => {

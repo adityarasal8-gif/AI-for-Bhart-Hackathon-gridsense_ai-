@@ -6,14 +6,14 @@ const stg = { show:{transition:{staggerChildren:0.11}} }
 
 // ── Section 1: Live Activity Feed ────────────────────
 const EVENTS = [
-  { icon:'⚡', msg:'Peak spike detected · Whitefield Z12', time:'now',   col:'#FF4757' },
+  { icon:'⚡', msg:'Peak spike detected · Medeu Z12', time:'now',   col:'#FF4757' },
   { icon:'✅', msg:'AI shifted 47 sessions to 11 PM window', time:'2s',  col:'#00E5A0' },
   { icon:'📊', msg:'Demand forecast updated · 92% confidence', time:'8s', col:'#00C8FF' },
-  { icon:'🔋', msg:'BTM Zone 3 · feeder load 61% ↓ from 96%', time:'15s',col:'#00E5A0' },
-  { icon:'📍', msg:'New priority site: Sarjapur Rd · score 88', time:'22s',col:'#F59E0B' },
-  { icon:'⚠️', msg:'Koramangala feeder nearing 80% threshold', time:'31s',col:'#FF6B35' },
+  { icon:'🔋', msg:'Samal Zone 3 · feeder load 61% ↓ from 96%', time:'15s',col:'#00E5A0' },
+  { icon:'📍', msg:'New priority site: Almaty Ring Rd · score 88', time:'22s',col:'#F59E0B' },
+  { icon:'⚠️', msg:'Almaly feeder nearing 80% threshold', time:'31s',col:'#FF6B35' },
   { icon:'🤖', msg:'LP optimizer ran · 23 kW peak reduction', time:'38s', col:'#A78BFA' },
-  { icon:'📋', msg:'Zone report exported · BTM_Z03.pdf ready', time:'44s',col:'#00C8FF' },
+  { icon:'📋', msg:'Zone report exported · ALM_Z03.pdf ready', time:'44s',col:'#00C8FF' },
 ]
 
 function ActivityFeed() {
@@ -187,7 +187,7 @@ function ROICalc() {
             style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:12 }}>
             {[
               { label:'Peak kW Reduced', val:`${peakReduc} kW`, col:'#00E5A0', icon:'📉' },
-              { label:'Annual Savings', val:`₹${annualSave.toLocaleString()}`, col:'#00C8FF', icon:'💰' },
+              { label:'Annual Savings', val:`₸${annualSave.toLocaleString()}`, col:'#00C8FF', icon:'💰' },
               { label:'Infra Deferred (MW)', val:`${infraDefer} MW`, col:'#F59E0B', icon:'🏗' },
               { label:'CO₂ Avoided (t/yr)', val:`${co2} t`, col:'#A78BFA', icon:'🌿' },
             ].map(c => (

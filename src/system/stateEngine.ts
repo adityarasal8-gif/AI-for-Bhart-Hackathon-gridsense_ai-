@@ -1,11 +1,9 @@
-const CONFIGURED_API_URL = import.meta.env.VITE_API_URL ?? '/api';
-const LOCAL_BACKEND_URLS = [
-  'http://127.0.0.1:8000',
-  'http://127.0.0.1:8001',
-  'http://localhost:8000',
-  'http://localhost:8001',
-];
-const POLL_MS = 3000;
+// Central State Engine
+// Operators: polls /ev/state every 3s (grid-wide intelligence)
+// EV Owners:  polls /stations/nearby every 10s (battery-friendly)
+const API_URL = import.meta.env.VITE_API_URL ?? '/api';
+
+export type UserRole = 'operator' | 'user';
 
 export type Zone = {
   id: number;
@@ -96,12 +94,44 @@ export type SystemState = {
   timestamp: string;
   current_hour: number;
   scenario: string | null;
-  data_source: 'live-backend' | 'loading';
+  data_source: 'real' | 'fallback' | 'live-backend' | 'loading';
 };
 
-export const createInitialState = (): SystemState => ({
-  zones: [],
-  stations: [],
+// ─── Fallback stations (named real Almaty locations) ────────────────────────
+const fallbackStations: Station[] = [
+  { id: 1,  name: 'Almaty Charge Hub Medeu',      lat: 43.1686, lng: 77.0599, load: 86,  capacity: 160, status: 'GREEN',  distance: 1.2, wait_time: 0,  operator: 'Almaty Energy', source: 'fallback' },
+  { id: 2,  name: 'Almaty Charge Hub Almaly',     lat: 43.2567, lng: 76.9285, load: 140, capacity: 180, status: 'YELLOW', distance: 2.1, wait_time: 8,  operator: 'Almaty Energy', source: 'fallback' },
+  { id: 3,  name: 'Almaty Charge Hub Bostandyk',  lat: 43.2087, lng: 76.8330, load: 168, capacity: 180, status: 'RED',    distance: 3.5, wait_time: 18, operator: 'Almaty Energy', source: 'fallback' },
+  { id: 4,  name: 'Almaty Charge Hub Auezov',     lat: 43.2235, lng: 76.8684, load: 92,  capacity: 150, status: 'GREEN',  distance: 5.2, wait_time: 0,  operator: 'Almaty Energy', source: 'fallback' },
+  { id: 5,  name: 'Almaty Charge Hub Nauryzbay',  lat: 43.3008, lng: 76.8440, load: 105, capacity: 160, status: 'GREEN',  distance: 2.8, wait_time: 0,  operator: 'Almaty Energy', source: 'fallback' },
+  { id: 6,  name: 'Almaty Charge Hub Samal',      lat: 43.2340, lng: 76.9555, load: 124, capacity: 160, status: 'YELLOW', distance: 1.5, wait_time: 5,  operator: 'Almaty Energy', source: 'fallback' },
+  { id: 7,  name: 'Almaty Charge Hub Turksib',    lat: 43.3171, lng: 76.9500, load: 172, capacity: 200, status: 'YELLOW', distance: 3.2, wait_time: 10, operator: 'Almaty Energy', source: 'fallback' },
+  { id: 8,  name: 'Almaty Charge Hub Zhetysu',    lat: 43.3382, lng: 76.9368, load: 72,  capacity: 140, status: 'GREEN',  distance: 6.1, wait_time: 0,  operator: 'Almaty Energy', source: 'fallback' },
+  { id: 9,  name: 'Almaty Charge Hub Alatau',     lat: 43.3722, lng: 76.8469, load: 58,  capacity: 120, status: 'GREEN',  distance: 9.4, wait_time: 0,  operator: 'Almaty Energy', source: 'fallback' },
+  { id: 10, name: 'Almaty Charge Hub Koktem',     lat: 43.2337, lng: 76.9051, load: 116, capacity: 150, status: 'YELLOW', distance: 4.4, wait_time: 6,  operator: 'Almaty Energy', source: 'fallback' },
+  { id: 11, name: 'Almaty Charge Hub Esentai',    lat: 43.2192, lng: 76.8900, load: 132, capacity: 170, status: 'YELLOW', distance: 5.5, wait_time: 7,  operator: 'Almaty Energy', source: 'fallback' },
+  { id: 12, name: 'Almaty Charge Hub Airport',    lat: 43.3512, lng: 77.0327, load: 64,  capacity: 130, status: 'GREEN',  distance: 5.0, wait_time: 0,  operator: 'Almaty Energy', source: 'fallback' },
+  { id: 13, name: 'Almaty Charge Hub Orbita',     lat: 43.2411, lng: 76.8953, load: 186, capacity: 220, status: 'YELLOW', distance: 4.8, wait_time: 11, operator: 'Almaty Energy', source: 'fallback' },
+  { id: 14, name: 'Almaty Charge Hub Medeu East', lat: 43.1802, lng: 77.0713, load: 96,  capacity: 180, status: 'GREEN',  distance: 23.6,wait_time: 0,  operator: 'Almaty Energy', source: 'fallback' },
+  { id: 15, name: 'Almaty Charge Hub Koksay',     lat: 43.2795, lng: 76.9724, load: 151, capacity: 170, status: 'RED',    distance: 7.3, wait_time: 15, operator: 'Almaty Energy', source: 'fallback' },
+];
+
+const fallbackState: SystemState = {
+  zones: [
+    { id: 1,  name: 'Medeu',              lat: 43.1686, lng: 77.0599, capacity: 1000, current_demand: 450, status: 'GREEN'  },
+    { id: 2,  name: 'Almaly',             lat: 43.2567, lng: 76.9285, capacity: 1000, current_demand: 520, status: 'YELLOW' },
+    { id: 3,  name: 'Bostandyk',          lat: 43.2087, lng: 76.8330, capacity: 1000, current_demand: 680, status: 'RED'    },
+    { id: 4,  name: 'Auezov',             lat: 43.2235, lng: 76.8684, capacity: 1000, current_demand: 380, status: 'GREEN'  },
+    { id: 5,  name: 'Nauryzbay',          lat: 43.3008, lng: 76.8440, capacity: 1000, current_demand: 420, status: 'GREEN'  },
+    { id: 6,  name: 'Samal',              lat: 43.2340, lng: 76.9555, capacity: 900,  current_demand: 470, status: 'YELLOW' },
+    { id: 7,  name: 'Turksib',            lat: 43.3171, lng: 76.9500, capacity: 850,  current_demand: 610, status: 'YELLOW' },
+    { id: 8,  name: 'Zhetysu',            lat: 43.3382, lng: 76.9368, capacity: 760,  current_demand: 310, status: 'GREEN'  },
+    { id: 9,  name: 'Alatau',             lat: 43.3722, lng: 76.8469, capacity: 820,  current_demand: 390, status: 'GREEN'  },
+    { id: 10, name: 'Esentai',            lat: 43.2192, lng: 76.8900, capacity: 880,  current_demand: 560, status: 'YELLOW' },
+    { id: 11, name: 'Koktem',             lat: 43.2337, lng: 76.9051, capacity: 760,  current_demand: 340, status: 'GREEN'  },
+    { id: 12, name: 'Airport Corridor',   lat: 43.3512, lng: 77.0327, capacity: 950,  current_demand: 520, status: 'YELLOW' },
+  ],
+  stations: fallbackStations,
   predictions: {
     predictions: [],
     summary: {
@@ -112,23 +142,19 @@ export const createInitialState = (): SystemState => ({
   },
   prediction_points: [],
   planning_recommendations: [],
-  total_demand: 0,
-  peak_load: 0,
-  optimized_peak: 0,
-  reduction_percent: 0,
+  total_demand: 5630,
+  peak_load: 680,
+  optimized_peak: 4410,
+  reduction_percent: 21.7,
   alerts: [],
   timestamp: new Date().toISOString(),
   current_hour: new Date().getHours(),
-  scenario: null,
-  data_source: 'loading'
-});
+  scenario: 'normal',
+  data_source: 'fallback',
+};
 
-const EMPTY_STATE = createInitialState();
-
-let cachedState: SystemState = EMPTY_STATE;
-let started = false;
-let backendPollTimer: ReturnType<typeof setInterval> | null = null;
-const listeners: ((state: SystemState) => void)[] = [];
+let cachedState: SystemState = fallbackState;
+let isFetching = false;
 
 function toIsoString(value: any): string {
   if (!value) return new Date().toISOString();
@@ -145,6 +171,7 @@ function normalizeBackendState(raw: any): SystemState {
   const peakHourRaw = summaryPayload?.peak_hour;
   const peakHourValue = peakHourRaw === null || peakHourRaw === undefined ? null : Number(peakHourRaw);
   const peakHour = Number.isFinite(peakHourValue) ? peakHourValue : null;
+
   return {
     zones: Array.isArray(payload?.zones) ? payload.zones : [],
     stations: Array.isArray(payload?.stations) ? payload.stations : [],
@@ -166,71 +193,71 @@ function normalizeBackendState(raw: any): SystemState {
     timestamp: toIsoString(payload?.timestamp),
     current_hour: Number(payload?.current_hour ?? new Date().getHours()),
     scenario: payload?.scenario ?? null,
-    data_source: 'live-backend'
+    data_source: 'real',
   };
 }
 
-function getApiCandidates(): string[] {
-  const configured = CONFIGURED_API_URL.replace(/\/$/, '');
-  const candidates = [configured, ...LOCAL_BACKEND_URLS];
+export async function fetchSystemState(role: UserRole = 'operator'): Promise<SystemState> {
+  if (isFetching) return cachedState;
+  isFetching = true;
 
-  if (configured.startsWith('http')) {
-    return Array.from(new Set(candidates));
-  }
+  try {
+    const endpoint = role === 'operator' ? '/ev/state' : '/stations/nearby?lat=43.2389&lng=76.8897';
 
-  return Array.from(new Set(candidates));
-}
+    const response = await fetch(`${API_URL}${endpoint}`, {
+      headers: { 'Content-Type': 'application/json' },
+      signal: AbortSignal.timeout(10000),
+    });
 
-async function fetchBackendState(): Promise<SystemState | null> {
-  const candidates = getApiCandidates();
-
-  for (const baseUrl of candidates) {
-    try {
-      const response = await fetch(`${baseUrl}/ev/state`, {
-        signal: AbortSignal.timeout(5000),
-      });
-      if (!response.ok) continue;
-      const raw = await response.json();
-      const normalized = normalizeBackendState(raw);
-      return normalized;
-    } catch {
-      continue;
+    const contentType = response.headers.get('content-type') || '';
+    if (!response.ok || !contentType.includes('application/json')) {
+      return fallbackState;
     }
-  }
 
-  return null;
-}
+    const payload = await response.json();
 
-function stopBackendPolling() {
-  if (backendPollTimer) {
-    clearInterval(backendPollTimer);
-    backendPollTimer = null;
-  }
-}
+    if (role === 'user') {
+      const stationsRaw = payload?.data ?? payload ?? [];
+      const stations: Station[] = Array.isArray(stationsRaw)
+        ? stationsRaw.map((s: any) => ({
+            id: s.id,
+            name: s.name || 'EV Station',
+            lat: s.lat,
+            lng: s.lng,
+            load: s.current_load ?? s.load ?? 0,
+            capacity: s.capacity ?? 150,
+            status: s.status ?? 'GREEN',
+            distance: s.distance_km ?? s.distance ?? 0,
+            wait_time: s.queue_time ?? s.wait_time ?? 0,
+            operator: s.operator,
+            source: 'api',
+          }))
+        : fallbackStations;
 
-function startBackendPolling() {
-  if (backendPollTimer) return;
+      cachedState = {
+        ...fallbackState,
+        stations,
+        data_source: 'real',
+        timestamp: new Date().toISOString(),
+      };
+    } else {
+      cachedState = normalizeBackendState(payload);
+    }
 
-  const pull = async () => {
-    const state = await fetchBackendState();
-    if (!state) return;
-    cachedState = state;
-    emitState();
-  };
-
-  pull();
-  backendPollTimer = setInterval(pull, POLL_MS);
-}
-
-function emitState() {
-  for (const listener of listeners) {
-    listener(cachedState);
+    return cachedState;
+  } catch (error) {
+    return fallbackState;
+  } finally {
+    isFetching = false;
   }
 }
 
 export function getCachedState(): SystemState {
   return cachedState;
 }
+
+// ─── Subscription system ─────────────────────────────────────────────────────
+let listeners: ((state: SystemState) => void)[] = [];
 
 export function subscribeSystemState(listener: (state: SystemState) => void): () => void {
   listeners.push(listener);
@@ -242,13 +269,65 @@ export function subscribeSystemState(listener: (state: SystemState) => void): ()
   };
 }
 
-export function startSystemEngine() {
-  if (started) return;
-  started = true;
-  startBackendPolling();
+function emitState() {
+  for (const listener of listeners) {
+    listener(cachedState);
+  }
 }
 
-export function stopSystemEngine() {
-  stopBackendPolling();
-  started = false;
+// ─── Polling engine ──────────────────────────────────────────────────────────
+let started = false;
+let currentRole: UserRole = 'operator';
+let pollInterval: ReturnType<typeof setInterval> | null = null;
+
+export function startSystemEngine(role: UserRole = 'operator') {
+  currentRole = role;
+
+  fetchSystemState(role).then(emitState);
+
+  if (started) {
+    if (pollInterval) clearInterval(pollInterval);
+  }
+  started = true;
+
+  const interval = role === 'operator' ? 3000 : 10000;
+
+  pollInterval = setInterval(async () => {
+    await fetchSystemState(currentRole);
+    emitState();
+  }, interval);
+}
+
+// ─── Debug helpers ───────────────────────────────────────────────────────────
+export async function getRawData() {
+  try {
+    const response = await fetch(`${API_URL}/ev/stations`);
+    if (response.ok) return await response.json();
+  } catch {}
+  return null;
+}
+
+export async function setDemoScenario(scenario: string) {
+  try {
+    await fetch(`${API_URL}/ev/scenario`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scenario }),
+    });
+    await fetchSystemState(currentRole);
+  } catch {}
+}
+
+// ─── XGBoost forecast helper ─────────────────────────────────────────────────
+export async function fetchZoneForecast(zoneId: number, hours = 24) {
+  try {
+    const response = await fetch(`${API_URL}/forecast/zone/${zoneId}?hours=${hours}`, {
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!response.ok) return null;
+    const payload = await response.json();
+    return payload?.data ?? payload;
+  } catch {
+    return null;
+  }
 }

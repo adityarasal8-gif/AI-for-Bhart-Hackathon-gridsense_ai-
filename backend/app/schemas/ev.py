@@ -13,12 +13,22 @@ class OptimizationResult(BaseModel):
     confidence: float
 
 class LocationRecommendation(BaseModel):
+    station_id: int
     zone_id: int
     zone_name: str
+    name: str
+    lat: float
+    lng: float
     score: float
-    latitude: float
-    longitude: float
-    cluster_size: int
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
+    cluster_size: Optional[int] = None
+    grid_stress_score: Optional[float] = None
+    predicted_demand: Optional[float] = None
+    wait_time: Optional[float] = None
+    capacity: Optional[float] = None
+    status: Optional[str] = None
+    operator: Optional[str] = None
     justification: str
 
 class SimulationResult(BaseModel):

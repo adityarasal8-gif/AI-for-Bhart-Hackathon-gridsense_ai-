@@ -16,7 +16,7 @@ export default function LiveDemo() {
             Experience the <span className="text-cyan-400">Intelligence</span>
           </h2>
           <p className="text-lg text-slate-400 max-w-2xl mx-auto">
-            Interact with a live simulation of Bengaluru's grid, featuring real-time data, predictive insights, and AI-driven load shifting.
+            Interact with a live simulation of Almaty’s grid, featuring real-time data, predictive insights, and AI-driven load shifting.
           </p>
         </div>
 
@@ -94,7 +94,7 @@ export default function LiveDemo() {
             >
               Launch Platform <ArrowRight size={18} />
             </Link>
-            <p className="text-center text-xs text-slate-500">Opens the live Bengaluru grid dashboard</p>
+            <p className="text-center text-xs text-slate-500">Opens the live Almaty grid dashboard</p>
           </div>
         </div>
       </div>

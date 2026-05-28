@@ -4,14 +4,14 @@ import random
 from datetime import datetime, timedelta
 from typing import Any, Dict, List
 
-DEFAULT_CENTER = {"lat": 12.9716, "lng": 77.5946}
+DEFAULT_CENTER = {"lat": 43.2389, "lng": 76.8897}
 
 DEFAULT_ZONES = [
-    {"id": 1, "name": "Indiranagar", "lat": 12.9784, "lng": 77.6408},
-    {"id": 2, "name": "Koramangala", "lat": 12.9279, "lng": 77.6271},
-    {"id": 3, "name": "Whitefield", "lat": 12.9698, "lng": 77.7499},
-    {"id": 4, "name": "Electronic City", "lat": 12.8399, "lng": 77.6770},
-    {"id": 5, "name": "Jayanagar", "lat": 12.9299, "lng": 77.5826},
+    {"id": 1, "name": "Medeu", "lat": 43.1686, "lng": 77.0599},
+    {"id": 2, "name": "Almaly", "lat": 43.2567, "lng": 76.9285},
+    {"id": 3, "name": "Bostandyk", "lat": 43.2087, "lng": 76.8330},
+    {"id": 4, "name": "Auezov", "lat": 43.2235, "lng": 76.8684},
+    {"id": 5, "name": "Samal", "lat": 43.2340, "lng": 76.9555},
 ]
 
 STATION_CAPACITY_OPTIONS = [50, 100, 150, 200]

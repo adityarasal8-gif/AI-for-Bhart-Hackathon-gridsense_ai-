@@ -130,7 +130,7 @@ function DemoSection() {
               borderRadius: 16, padding: '24px',
             }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 18 }}>
-                <span style={{ fontSize: 13.5, fontWeight: 700 }}>Zone Demand Heatmap · Bengaluru Wards</span>
+                <span style={{ fontSize: 13.5, fontWeight: 700 }}>Zone Demand Heatmap · Almaty Districts</span>
                 <motion.span
                   key={String(opt)}
                   initial={{ scale: 0.8, opacity: 0 }} animate={{ scale: 1, opacity: 1 }}

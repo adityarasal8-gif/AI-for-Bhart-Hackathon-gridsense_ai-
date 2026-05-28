@@ -50,14 +50,14 @@ export const mockAlerts: Alert[] = [
   {
     zone_id: 3,
     alert_type: 'Overload Warning',
-    severity: 'High',
+    severity: 'high',
     message: 'Zone 3 approaching maximum capacity. Optimization recommended.',
     timestamp: NOW,
   },
   {
     zone_id: 1,
     alert_type: 'Demand Surge',
-    severity: 'Medium',
+    severity: 'medium',
     message: 'Rapid demand increase detected in Zone 1.',
     timestamp: NOW,
   },
@@ -88,12 +88,22 @@ export const mockRecommendations: Recommendation[] = [
     zone_name: 'Tech Park South',
     score: 92,
     justification: 'Optimal balance of high expected demand and low installation costs.',
+    type: 'station',
+    headline: 'Add chargers in Tech Park South',
+    why: 'Highest expected utilization with moderate installation cost',
+    benefits: ['85% expected utilization', '18-month payback', 'Network coverage expansion'],
+    confidence: '92%',
   },
   {
     zone_id: 5,
     zone_name: 'Highway 99 Junction',
     score: 78,
     justification: 'Crucial for network coverage, moderate ROI expected.',
+    type: 'station',
+    headline: 'Add chargers at Highway 99 Junction',
+    why: 'Strategic location for network coverage',
+    benefits: ['Critical coverage gap', 'Moderate ROI', 'Highway corridor support'],
+    confidence: '78%',
   },
 ];
 
@@ -110,9 +120,9 @@ export const mockSimulation: SimulationResult = {
 export const mockNearbyStations: NearbyStation[] = [
   {
     id: 1,
-    name: 'Tata Power Indiranagar 100ft Road',
-    lat: 12.9784,
-    lng: 77.6408,
+    name: 'Almaty Energy Medeu Plaza',
+    lat: 43.1686,
+    lng: 77.0599,
     current_load: 86,
     capacity: 160,
     status: 'GREEN',
@@ -125,9 +135,9 @@ export const mockNearbyStations: NearbyStation[] = [
   },
   {
     id: 2,
-    name: 'Ather Grid Koramangala 5th Block',
-    lat: 12.9279,
-    lng: 77.6271,
+    name: 'Almaty Energy Almaly Central',
+    lat: 43.2567,
+    lng: 76.9285,
     current_load: 140,
     capacity: 180,
     status: 'YELLOW',
@@ -138,9 +148,9 @@ export const mockNearbyStations: NearbyStation[] = [
   },
   {
     id: 3,
-    name: 'ChargeZone Whitefield ITPL',
-    lat: 12.9698,
-    lng: 77.7499,
+    name: 'Almaty Energy Bostandyk Tech Hub',
+    lat: 43.2087,
+    lng: 76.833,
     current_load: 168,
     capacity: 180,
     status: 'RED',
@@ -151,9 +161,9 @@ export const mockNearbyStations: NearbyStation[] = [
   },
   {
     id: 4,
-    name: 'EESL Electronic City Phase 1',
-    lat: 12.8399,
-    lng: 77.677,
+    name: 'Almaty Energy Auezov Phase 1',
+    lat: 43.2235,
+    lng: 76.8684,
     current_load: 92,
     capacity: 150,
     status: 'GREEN',
@@ -161,14 +171,14 @@ export const mockNearbyStations: NearbyStation[] = [
     distance_km: 5.2,
     queue_time: 0,
     predicted_peak_time: '20:15',
-    recommendation: 'Good fallback for south Bengaluru commuters.',
+    recommendation: 'Good fallback for south Almaty commuters.',
     is_best_option: false,
   },
   {
     id: 5,
-    name: 'ABB Jayanagar 4th Block',
-    lat: 12.9299,
-    lng: 77.5826,
+    name: 'Almaty Energy Samal 4th Block',
+    lat: 43.234,
+    lng: 76.9555,
     current_load: 105,
     capacity: 160,
     status: 'GREEN',
@@ -181,9 +191,9 @@ export const mockNearbyStations: NearbyStation[] = [
   },
   {
     id: 6,
-    name: 'Hubject MG Road Metro',
-    lat: 12.9752,
-    lng: 77.606,
+    name: 'Almaty Energy Abay Metro',
+    lat: 43.237,
+    lng: 76.945,
     current_load: 124,
     capacity: 160,
     status: 'YELLOW',
@@ -194,9 +204,9 @@ export const mockNearbyStations: NearbyStation[] = [
   },
   {
     id: 7,
-    name: 'Zeon Manyata Tech Park Gate 5',
-    lat: 13.042,
-    lng: 77.62,
+    name: 'Almaty Energy Turksib Gate 5',
+    lat: 43.3171,
+    lng: 76.95,
     current_load: 72,
     capacity: 140,
     status: 'GREEN',
@@ -204,14 +214,14 @@ export const mockNearbyStations: NearbyStation[] = [
     distance_km: 6.1,
     queue_time: 0,
     predicted_peak_time: '19:00',
-    recommendation: 'Best north Bengaluru option with spare capacity.',
+    recommendation: 'Best north Almaty option with spare capacity.',
     is_best_option: false,
   },
   {
     id: 8,
-    name: 'BluSmart Airport Corridor Devanahalli',
-    lat: 13.1986,
-    lng: 77.7066,
+    name: 'Almaty Energy Airport Corridor',
+    lat: 43.3512,
+    lng: 77.0327,
     current_load: 96,
     capacity: 180,
     status: 'GREEN',
@@ -232,16 +242,24 @@ export const getMockDemandPrediction = (zoneId: number): DemandPrediction => ({
 
 export const getMockForecast = (zoneId: number): Forecast => ({
   zone_id: zoneId,
+  zone_name: `Zone ${zoneId}`,
+  model: 'XGBoost',
   forecasts: Array.from({ length: 24 }).map((_, i) => {
     const base = 200 + Math.sin((i / 24) * Math.PI) * 400;
     return {
       hour: i,
+      label: `${i.toString().padStart(2, '0')}:00`,
       predicted_demand: base + ((i * 19) % 45),
       confidence_lower: base - 50,
       confidence_upper: base + 100,
+      confidence_tier: 'High' as const,
       baseline_demand: base,
+      status: 'STABLE' as const,
+      timestamp: new Date().toISOString(),
+      explanation: { reason: 'Normal operation', impact: 'Within limits', confidence: '92% confidence' },
     };
   }),
+  peak: { hour: 18, label: '18:00', predicted_demand: 620, confidence_upper: 720 },
   model_accuracy: 0.92,
   baseline_comparison: 'Predicted demand is 5% higher than baseline historical average.',
 });
@@ -249,22 +267,21 @@ export const getMockForecast = (zoneId: number): Forecast => ({
 export const getMockOptimization = (zoneId: number): OptimizationResult => ({
   recommended_windows: [
     {
-      station_id: 1,
-      windows: [
-        { hour: 10, power: 45.0, percentage: 80 },
-        { hour: 11, power: 50.0, percentage: 100 },
-      ],
+      hour: 10,
+      power: 45.0,
+      percentage: 80,
     },
     {
-      station_id: 2,
-      windows: [
-        { hour: 14, power: 30.0, percentage: 60 },
-        { hour: 15, power: 30.0, percentage: 60 },
-      ],
+      hour: 11,
+      power: 50.0,
+      percentage: 100,
     },
   ],
   reason: `Shifted 150kWh from peak hours to off-peak for Zone ${zoneId}.`,
   confidence: 0.88,
+  reduction_percent: 15.7,
+  before_peak: 890.2,
+  after_peak: 750.0,
 });
 
 export const getMockImpact = (zoneId: number): OptimizationImpact => ({
@@ -299,7 +316,7 @@ export const mockModelMetrics: ModelMetrics = {
   rmse: 58.7,
   mape: 8.9,
   data_points: 17520,
-  validation_note: 'Validated with synthetic Bengaluru feeder profiles and EV session patterns.',
+  validation_note: 'Validated with synthetic Almaty feeder profiles and EV session patterns.',
 };
 
 export const mockSensitivity: SensitivityPoint[] = [
@@ -315,10 +332,10 @@ export const mockRobustness: RobustnessPoint[] = [
 ];
 
 export const mockFailureScenario: FailureScenario = {
-  scenario_type: 'Whitefield feeder overload',
+  scenario_type: 'Almaty feeder overload',
   impact: 'Predicted 18-minute local queue and 94% transformer utilization.',
   ai_response: [
-    'Divert 32% of flexible sessions to Indiranagar and Jayanagar.',
+    'Divert 32% of flexible sessions to Medeu and Samal.',
     'Move non-urgent charging from 7 PM to 11 PM.',
     'Reserve emergency capacity for buses and fleet depots.',
   ],

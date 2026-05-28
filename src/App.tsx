@@ -1,116 +1,95 @@
-import Cursor from './components/ui/Cursor'
-import Navbar from './components/layout/Navbar'
-import Footer from './components/layout/Footer'
-import Hero from './components/sections/Hero'
-import { lazy, Suspense } from 'react'
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
-import { AuthProvider, useAuth } from './context/AuthContext'
-import Login from './pages/Login'
-import Dashboard from './pages/Dashboard'
-import Settings from './pages/Settings'
-import Profile from './pages/Profile'
-import { SystemStateProvider } from './context/SystemStateContext'
+import Navbar from './components/layout/Navbar';
+import Footer from './components/layout/Footer';
+import Hero from './components/sections/Hero';
+import { lazy, Suspense, type ReactNode } from 'react';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { AuthProvider, useAuth } from './context/AuthContext';
 
-
-const ProblemSolution = lazy(() => import('./components/sections/ProblemSolution'))
-const HowItWorks = lazy(() => import('./components/sections/HowItWorks'))
-const LiveDemo = lazy(() => import('./components/sections/LiveDemo'))
-const ImpactMetrics = lazy(() => import('./components/sections/ImpactMetrics'))
-const CTA = lazy(() => import('./components/sections/CTA'))
-const Features = lazy(() => import('./components/sections/Features'))
+import ProblemSolution from './components/sections/ProblemSolution';
+import HowItWorks from './components/sections/HowItWorks';
+import LiveDemo from './components/sections/LiveDemo';
+import ImpactMetrics from './components/sections/ImpactMetrics';
+import CTA from './components/sections/CTA';
+import Features from './components/sections/Features';
+const Login = lazy(() => import('./pages/Login'));
+const Settings = lazy(() => import('./pages/Settings'));
+const Profile = lazy(() => import('./pages/Profile'));
+const OperatorDashboard = lazy(() => import('./pages/OperatorDashboard'));
+const UserDashboard = lazy(() => import('./pages/UserDashboard'));
+const FloatingCopilot = lazy(() => import('./components/ui/FloatingCopilot'));
 
 function Landing() {
   return (
     <>
       <Navbar />
-      
-      {/* 1. Hero — epic full screen */}
       <Hero />
-
-      {/* 2. Problem & Solution */}
-      <Suspense fallback={<div>Loading...</div>}>
-        <ProblemSolution />
-      </Suspense>
-
-      {/* 2b. Features */}
-      <Suspense fallback={<div>Loading...</div>}>
-        <Features />
-      </Suspense>
-
-      {/* 3. How It Works */}
-      <Suspense fallback={<div>Loading...</div>}>
-        <HowItWorks />
-      </Suspense>
-
-      {/* 4. Live Demo */}
-      <Suspense fallback={<div>Loading...</div>}>
-        <LiveDemo />
-      </Suspense>
-
-      {/* 5. Impact Metrics */}
-      <Suspense fallback={<div>Loading...</div>}>
-        <ImpactMetrics />
-      </Suspense>
-
-      {/* 6. CTA & Footer */}
-      <Suspense fallback={<div>Loading...</div>}>
-        <CTA />
-      </Suspense>
+      <ProblemSolution />
+      <Features />
+      <HowItWorks />
+      <LiveDemo />
+      <ImpactMetrics />
+      <CTA />
       <Footer />
     </>
-  )
+  );
 }
 
-function ProtectedRoute({ children }: { children: React.ReactNode }) {
-  const { token, isLoading } = useAuth()
-  
-  if (isLoading) {
-    return <div className="min-h-screen bg-gray-100 flex items-center justify-center">Loading...</div>
+function LoadingScreen() {
+  return <div className="min-h-screen bg-[#0B0F14] flex items-center justify-center text-slate-100">Loading...</div>;
+}
+
+function ProtectedRoute({ children }: { children: ReactNode }) {
+  const { token, isLoading } = useAuth();
+  if (isLoading) return <LoadingScreen />;
+  if (!token) return <Navigate to="/login" replace />;
+  return <>{children}</>;
+}
+
+function RoleRoute({ expectedRole, children }: { expectedRole: 'operator' | 'user'; children: ReactNode }) {
+  const { role, isLoading } = useAuth();
+  if (isLoading) return <LoadingScreen />;
+  if (role !== expectedRole) {
+    return <Navigate to={role === 'operator' ? '/dashboard/operator' : '/dashboard/user'} replace />;
   }
-  
-  if (!token) {
-    return <Navigate to="/login" replace />
-  }
-  
-  return <>{children}</>
+  return <>{children}</>;
+}
+
+function DashboardRedirect() {
+  const { role, isLoading } = useAuth();
+  if (isLoading) return <LoadingScreen />;
+  if (!role) return <Navigate to="/login" replace />;
+  return <Navigate to={role === 'operator' ? '/dashboard/operator' : '/dashboard/user'} replace />;
 }
 
 function AppRoutes() {
-  const { token, isLoading } = useAuth()
-  
-  if (isLoading) {
-    return <div className="min-h-screen bg-gray-100 flex items-center justify-center">Loading...</div>
-  }
-  
+  const { token, isLoading } = useAuth();
+
   return (
-    <Routes>
-      <Route path="/" element={<Landing />} />
-      <Route path="/login" element={token ? <Navigate to="/dashboard" /> : <Login />} />
-      <Route path="/signup" element={<Navigate to="/login?mode=signup" replace />} />
-      <Route path="/profile" element={<ProtectedRoute><Profile /></ProtectedRoute>} />
-      <Route path="/settings" element={<ProtectedRoute><Settings /></ProtectedRoute>} />
-      <Route
-        path="/dashboard"
-        element={
-          <ProtectedRoute>
-            <Dashboard />
-          </ProtectedRoute>
-        }
-      />
-      <Route path="*" element={<Navigate to="/" />} />
-    </Routes>
-  )
+    <Suspense fallback={<LoadingScreen />}>
+      <Routes>
+        <Route path="/" element={<Landing />} />
+        <Route path="/login" element={!isLoading && token ? <DashboardRedirect /> : <Login />} />
+        <Route path="/signup" element={<Navigate to="/login?mode=signup" replace />} />
+        <Route path="/dashboard" element={<ProtectedRoute><DashboardRedirect /></ProtectedRoute>} />
+        <Route path="/dashboard/operator" element={<ProtectedRoute><RoleRoute expectedRole="operator"><OperatorDashboard /></RoleRoute></ProtectedRoute>} />
+        <Route path="/dashboard/user" element={<ProtectedRoute><RoleRoute expectedRole="user"><UserDashboard /></RoleRoute></ProtectedRoute>} />
+        <Route path="/profile" element={<ProtectedRoute><Profile /></ProtectedRoute>} />
+        <Route path="/settings" element={<ProtectedRoute><Settings /></ProtectedRoute>} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </Suspense>
+  );
 }
 
 export default function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
-        <Cursor />
-        <SystemStateProvider>
-          <AppRoutes />
-        </SystemStateProvider>
+        <AppRoutes />
+        <Suspense fallback={null}>
+          <FloatingCopilot />
+        </Suspense>
       </AuthProvider>
     </BrowserRouter>
-  )
+  );
 }

@@ -2,7 +2,7 @@ fastapi==0.104.1
 uvicorn==0.24.0
 sqlalchemy==2.0.23
 psycopg2-binary==2.9.9
-pydantic==2.5.0
+pydantic[email]==2.5.0
 python-jose[cryptography]==3.3.0
 passlib[bcrypt]==1.7.4
 bcrypt==4.0.1
@@ -10,12 +10,10 @@ python-multipart==0.0.6
 scikit-learn==1.3.2
 xgboost==2.0.2
 pandas==2.1.4
-# Note: `ortools` requires a newer NumPy (2.x) which conflicts with scikit-learn 1.3.x.
-# To avoid dependency conflicts during local development, ortools is moved to
-# `requirements-optional.txt`. Install it only if you need optimization features.
-# ortools==9.15.6755
-# numpy==2.1.0
+numpy==1.26.4
+joblib==1.5.3
 redis==5.0.1
 asyncio==3.4.3
 httpx==0.25.2
-email-validator==2.1.0
+
+# Optional: OR-Tools requires NumPy 2.x. Install from requirements-optional.txt if needed.

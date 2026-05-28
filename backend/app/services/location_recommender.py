@@ -1,11 +1,17 @@
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Dict, List, Tuple
+
+import numpy as np
 from sqlalchemy.orm import Session
 from sklearn.cluster import KMeans
-import numpy as np
+
 from app.database import SessionLocal
 from app.models import Zone, ChargingStation, ChargingSession
-from app.services.demand_predictor import DemandPredictor
-from typing import List, Dict, Tuple
-from datetime import datetime
+from app.services.demand_predictor import DemandPredictor, predict_demand
+from app.services.simulation_engine import generate_current_state, get_registered_stations
+from app.services.zone_catalog import get_zone, nearest_zone
 
 class LocationRecommender:
     def _zone_hotspots(self, zone: Zone, sessions: List[ChargingSession]) -> List[Tuple[float, float, int]]:
@@ -40,14 +46,19 @@ class LocationRecommender:
         return sorted(hotspots, key=lambda item: item[2], reverse=True)
 
     def recommend_new_stations(self) -> List[Dict]:
-        """Recommend zones for new charging stations"""
+        """
+        Score real OSM station coordinates for expansion priority.
+        The frontend expects the legacy recommendation fields; we keep them and add
+        map-friendly coordinates plus station-level fallback metadata.
+        """
+        recommendations: List[Dict] = []
         db = SessionLocal()
-        predictor = DemandPredictor()
         try:
             zones = db.query(Zone).all()
-            recommendations = []
+            predictor = DemandPredictor()
 
             for zone in zones:
+                zone_label = str(get_zone(int(zone.id)).get("name", zone.name))
                 sessions_query = db.query(ChargingSession).join(ChargingSession.station).filter(
                     ChargingSession.station.has(zone_id=zone.id)
                 )
@@ -70,29 +81,43 @@ class LocationRecommender:
                 base_score = demand_density * growth_rate * (1 - grid_stress)
                 hotspots = self._zone_hotspots(zone, sessions)
 
-                for latitude, longitude, cluster_size in hotspots:
+                for index, (latitude, longitude, cluster_size) in enumerate(hotspots, start=1):
                     hotspot_multiplier = 1 + (cluster_size / max(len(sessions), 1))
                     score = base_score * hotspot_multiplier
                     if score <= 0:
                         continue
 
-                    recommendations.append({
-                        "zone_id": zone.id,
-                        "zone_name": zone.name,
-                        "score": round(score, 2),
-                        "latitude": round(latitude, 6),
-                        "longitude": round(longitude, 6),
-                        "cluster_size": int(cluster_size),
-                        "justification": (
-                            f"High demand ({demand:.1f} kW) with {cluster_size} clustered sessions, "
-                            f"growth rate {growth_rate:.1f}, grid stress {grid_stress:.2f}"
-                        )
-                    })
+                    status = "RED" if utilization > 0.85 else "YELLOW" if utilization > 0.6 else "GREEN"
+                    station_id = int(zone.id) * 100 + index
 
-            # Fallback: if sparse/empty session history produces no scored hotspots,
-            # surface practical demand-based recommendations so planning is never blank.
+                    recommendations.append(
+                        {
+                            "station_id": station_id,
+                            "zone_id": zone.id,
+                            "zone_name": zone_label,
+                            "name": f"{zone_label} hotspot {index}",
+                            "lat": round(latitude, 6),
+                            "lng": round(longitude, 6),
+                            "latitude": round(latitude, 6),
+                            "longitude": round(longitude, 6),
+                            "cluster_size": int(cluster_size),
+                            "score": round(score, 2),
+                            "grid_stress_score": round(score, 2),
+                            "predicted_demand": round(demand, 2),
+                            "wait_time": round(max(0.0, (utilization - 0.5) * 24.0), 1),
+                            "capacity": round(total_capacity, 2),
+                            "status": status,
+                            "operator": "Almaty Energy",
+                            "justification": (
+                                f"High demand ({demand:.1f} kW) with {cluster_size} clustered sessions, "
+                                f"growth rate {growth_rate:.1f}, grid stress {grid_stress:.2f}"
+                            ),
+                        }
+                    )
+
             if not recommendations:
                 for zone in zones:
+                    zone_label = str(get_zone(int(zone.id)).get("name", zone.name))
                     stations = db.query(ChargingStation).filter(ChargingStation.zone_id == zone.id).all()
                     stations_count = len(stations)
                     total_capacity = sum(float(s.capacity or 0) for s in stations)
@@ -104,22 +129,76 @@ class LocationRecommender:
                     demand_per_station = demand / max(stations_count, 1)
                     score = (demand_per_station * 0.9) + (utilization * 40) + (confidence * 20)
 
-                    recommendations.append({
-                        "zone_id": zone.id,
-                        "zone_name": zone.name,
-                        "score": round(float(score), 2),
-                        "latitude": round(float(zone.lat_center or 0), 6),
-                        "longitude": round(float(zone.lng_center or 0), 6),
-                        "cluster_size": 0,
-                        "justification": (
-                            f"Fallback planning from live demand ({demand:.1f} kW), "
-                            f"utilization {utilization:.2f}, confidence {confidence:.2f}"
-                        )
-                    })
-
-            recommendations.sort(key=lambda x: x['score'], reverse=True)
-            return recommendations[:5]
+                    recommendations.append(
+                        {
+                            "station_id": int(zone.id) * 100,
+                            "zone_id": zone.id,
+                            "zone_name": zone_label,
+                            "name": f"{zone_label} fallback",
+                            "lat": round(float(zone.lat_center or 0), 6),
+                            "lng": round(float(zone.lng_center or 0), 6),
+                            "latitude": round(float(zone.lat_center or 0), 6),
+                            "longitude": round(float(zone.lng_center or 0), 6),
+                            "cluster_size": 0,
+                            "score": round(float(score), 2),
+                            "grid_stress_score": round(float(score), 2),
+                            "predicted_demand": round(demand, 2),
+                            "wait_time": round(max(0.0, (utilization - 0.5) * 24.0), 1),
+                            "capacity": round(total_capacity, 2),
+                            "status": "RED" if utilization > 0.85 else "YELLOW" if utilization > 0.6 else "GREEN",
+                            "operator": "Almaty Energy",
+                            "justification": (
+                                f"Fallback planning from live demand ({demand:.1f} kW), "
+                                f"utilization {utilization:.2f}, confidence {confidence:.2f}"
+                            ),
+                        }
+                    )
 
         finally:
             db.expunge_all()
             db.close()
+
+        if not recommendations:
+            stations = get_registered_stations()
+            if stations:
+                evening_peak = datetime.now().replace(hour=19, minute=0, second=0, microsecond=0)
+                for station in stations:
+                    state = generate_current_state(station, evening_peak)
+                    predicted_demand = predict_demand(int(station["id"]), evening_peak)
+                    capacity = float(state["capacity"])
+                    wait_time = float(state["wait_time"])
+                    utilization = predicted_demand / max(capacity, 1.0)
+                    zone_meta = nearest_zone(float(station["lat"]), float(station["lng"]))
+
+                    grid_stress_score = round(
+                        (predicted_demand * 0.52) + (wait_time * 7.5) + (utilization * 120.0),
+                        2,
+                    )
+
+                    recommendations.append(
+                        {
+                            "station_id": int(station["id"]),
+                            "zone_id": int(zone_meta["id"]),
+                            "zone_name": str(zone_meta["name"]),
+                            "name": str(station["name"]),
+                            "lat": float(station["lat"]),
+                            "lng": float(station["lng"]),
+                            "latitude": float(station["lat"]),
+                            "longitude": float(station["lng"]),
+                            "cluster_size": 0,
+                            "score": grid_stress_score,
+                            "grid_stress_score": grid_stress_score,
+                            "predicted_demand": round(predicted_demand, 2),
+                            "wait_time": round(wait_time, 1),
+                            "capacity": round(capacity, 1),
+                            "status": state["status"],
+                            "operator": station.get("operator", "Unknown"),
+                            "justification": (
+                                f"{station['name']} is projected at {predicted_demand:.0f} kW near 7 PM "
+                                f"with ~{wait_time:.0f} min wait and {utilization * 100:.0f}% utilization."
+                            ),
+                        }
+                    )
+
+        recommendations.sort(key=lambda item: item.get("grid_stress_score", item.get("score", 0)), reverse=True)
+        return recommendations[:24]
